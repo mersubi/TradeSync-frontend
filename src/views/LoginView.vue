@@ -3,7 +3,7 @@
      Слева — форма, справа — лаймовая панель с кратким описанием продукта.
 -->
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/store/authStore'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -19,13 +19,45 @@ const isRegisterMode = ref(false)
 const email          = ref('')
 const password       = ref('')
 
+// ── Валидация полей (этап 1: во время редактирования) ─────────────────────────
+// touched — пользователь уже «потрогал» поле (ушёл с него). Ошибку показываем
+// только после этого, чтобы не ругаться на пустую форму сразу при открытии.
+const touched = ref({ email: false, password: false })
+
+// Простая проверка формата e-mail: «что-то@что-то.что-то»
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const MIN_PASSWORD_LENGTH = 6
+
+// Текст ошибки для каждого поля (null — ошибки нет)
+const emailError = computed(() => {
+  if (!email.value.trim()) return 'Введите электронную почту'
+  if (!EMAIL_REGEX.test(email.value.trim())) return 'Неверный формат почты, пример: name@company.ru'
+  return null
+})
+
+const passwordError = computed(() => {
+  if (!password.value) return 'Введите пароль'
+  // Требование к длине проверяем только при регистрации нового пользователя
+  if (isRegisterMode.value && password.value.length < MIN_PASSWORD_LENGTH) {
+    return `Пароль должен быть не короче ${MIN_PASSWORD_LENGTH} символов`
+  }
+  return null
+})
+
+const isFormValid = computed(() => !emailError.value && !passwordError.value)
+
 // ── Отправка формы на бэкенд (/auth/login или /auth/register) ─────────────────
+// Этап 2 валидации: перед отправкой помечаем все поля как «тронутые»,
+// чтобы показать все ошибки сразу, и не отправляем запрос, если форма невалидна.
 async function handleSubmit() {
+  touched.value = { email: true, password: true }
+  if (!isFormValid.value) return
+
   try {
     if (isRegisterMode.value) {
-      await auth.register(email.value, password.value)
+      await auth.register(email.value.trim(), password.value)
     } else {
-      await auth.login(email.value, password.value)
+      await auth.login(email.value.trim(), password.value)
     }
     // После входа возвращаем пользователя туда, куда он шёл до логина
     const redirectPath = (route.query.redirect as string) || '/'
@@ -37,19 +69,8 @@ async function handleSubmit() {
 
 function toggleMode() {
   isRegisterMode.value = !isRegisterMode.value
+  touched.value = { email: false, password: false }
   auth.error = null
-}
-
-// ── Тестовые аккаунты бэкенда (создаются скриптом scripts/seed_db.py) ─────────
-const seedCredentials = [
-  { email: 'admin@taires.com', password: 'admin123', role: 'Администратор' },
-  { email: 'buyer@taires.com', password: 'buyer123', role: 'Закупщик' },
-]
-
-function fillCredentials(cred: { email: string; password: string }) {
-  isRegisterMode.value = false
-  email.value    = cred.email
-  password.value = cred.password
 }
 
 // ── Преимущества продукта для правой панели ───────────────────────────────────
@@ -82,29 +103,42 @@ const features = [
 
         <form class="mt-8 space-y-4" novalidate @submit.prevent="handleSubmit">
           <div>
-            <label for="email" class="block mb-1.5 text-sm font-medium text-zinc-700">Электронная почта</label>
+            <label for="email" class="block mb-1.5 text-sm font-medium text-zinc-700">
+              Электронная почта <span class="text-rose-500" title="Обязательное поле">*</span>
+            </label>
+            <!-- Если поле тронуто и есть ошибка — подсвечиваем его красной рамкой -->
             <input
               id="email"
               v-model="email"
               type="email"
               autocomplete="email"
               placeholder="buyer@taires.com"
+              title="Рабочая почта, указанная при регистрации"
               class="field"
+              :class="{ '!ring-2 !ring-rose-400 bg-rose-50/40': touched.email && emailError }"
               :disabled="auth.isLoading"
+              @blur="touched.email = true"
             />
+            <p v-if="touched.email && emailError" class="mt-1.5 text-xs text-rose-600">{{ emailError }}</p>
           </div>
 
           <div>
-            <label for="password" class="block mb-1.5 text-sm font-medium text-zinc-700">Пароль</label>
+            <label for="password" class="block mb-1.5 text-sm font-medium text-zinc-700">
+              Пароль <span class="text-rose-500" title="Обязательное поле">*</span>
+            </label>
             <input
               id="password"
               v-model="password"
               type="password"
               autocomplete="current-password"
               placeholder="••••••••"
+              :title="isRegisterMode ? `Минимум ${MIN_PASSWORD_LENGTH} символов` : 'Ваш пароль'"
               class="field"
+              :class="{ '!ring-2 !ring-rose-400 bg-rose-50/40': touched.password && passwordError }"
               :disabled="auth.isLoading"
+              @blur="touched.password = true"
             />
+            <p v-if="touched.password && passwordError" class="mt-1.5 text-xs text-rose-600">{{ passwordError }}</p>
           </div>
 
           <!-- Сообщение об ошибке от сервера -->
@@ -122,7 +156,6 @@ const features = [
             type="submit"
             class="w-full"
             :loading="auth.isLoading"
-            :disabled="!email || !password"
           >
             {{ isRegisterMode ? 'Зарегистрироваться' : 'Войти' }}
           </BaseButton>
@@ -134,24 +167,6 @@ const features = [
             {{ isRegisterMode ? 'Войти' : 'Зарегистрироваться' }}
           </button>
         </p>
-
-        <!-- Быстрый вход тестовыми аккаунтами (удобно для демонстрации) -->
-        <div class="mt-10 pt-6 border-t border-zinc-100">
-          <p class="mb-3 text-xs font-medium text-zinc-400">Тестовые аккаунты — нажмите, чтобы подставить</p>
-          <div class="grid grid-cols-2 gap-2">
-            <button
-              v-for="cred in seedCredentials"
-              :key="cred.email"
-              type="button"
-              class="p-3 rounded-xl text-left ring-1 ring-zinc-200 hover:ring-brand-400 hover:bg-brand-50
-                     transition cursor-pointer"
-              @click="fillCredentials(cred)"
-            >
-              <p class="text-xs font-semibold text-zinc-900">{{ cred.role }}</p>
-              <p class="mt-0.5 text-[11px] font-mono text-zinc-500 truncate">{{ cred.email }}</p>
-            </button>
-          </div>
-        </div>
       </div>
     </div>
 

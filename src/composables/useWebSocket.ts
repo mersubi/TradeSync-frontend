@@ -1,21 +1,24 @@
 // src/composables/useWebSocket.ts
+// ─────────────────────────────────────────────────────────────────────────────
+// Композабл для отслеживания прогресса ML-обработки по WebSocket.
+// Подключается к эндпоинту сервера: WS /api/v1/ws/procurement/{session_id}?token=<JWT>
+// ─────────────────────────────────────────────────────────────────────────────
 import { ref, onUnmounted } from 'vue'
 
 export type ProgressStatus = 'idle' | 'processing' | 'completed' | 'error'
 
 export function useWebSocket() {
   // Реактивные переменные для отслеживания состояния обработки на бэкенде
-  const progress = ref(0)
-  const status = ref<ProgressStatus>('idle')
-  const message = ref<string>('')
+  const progress     = ref(0)
+  const status       = ref<ProgressStatus>('idle')
+  const message      = ref<string>('')
   const matchedItems = ref<number>(0)
-  const totalItems = ref<number>(0)
+  const totalItems   = ref<number>(0)
 
   let ws: WebSocket | null = null
-  let mockInterval: ReturnType<typeof setInterval> | null = null
 
   /**
-   * Подключение к реальному WebSocket бэкенда:
+   * Подключение к WebSocket бэкенда:
    * WS /api/v1/ws/procurement/{session_id}?token=<JWT>
    */
   const connect = (sessionId: number, token?: string | null) => {
@@ -23,15 +26,16 @@ export function useWebSocket() {
 
     const jwtToken = token || localStorage.getItem('ts_token') || ''
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const wsUrl = `${protocol}//${window.location.host}/api/v1/ws/procurement/${sessionId}?token=${encodeURIComponent(jwtToken)}`
+    const apiBase = (import.meta.env.VITE_API_URL || '').trim()
+    const envWsBase = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '')
+    const wsBase = apiBase && envWsBase ? envWsBase : `${protocol}//${window.location.host}`
+    const wsUrl = `${wsBase}/api/v1/ws/procurement/${sessionId}?token=${encodeURIComponent(jwtToken)}`
 
     try {
+      progress.value = 0
       status.value = 'processing'
+      message.value = ''
       ws = new WebSocket(wsUrl)
-
-      ws.onopen = () => {
-        console.log('WebSocket подключен к сессии:', sessionId)
-      }
 
       ws.onmessage = (event) => {
         try {
@@ -75,48 +79,27 @@ export function useWebSocket() {
         }
       }
 
-      ws.onerror = (error) => {
-        console.warn('Ошибка WebSocket соединения:', error)
+      ws.onerror = () => {
+        status.value = 'error'
+        message.value = 'Ошибка WebSocket-соединения с сервером'
       }
 
       ws.onclose = () => {
-        console.log('WebSocket соединение закрыто')
+        ws = null
       }
     } catch (e) {
       status.value = 'error'
+      message.value = 'Не удалось установить WebSocket-соединение'
       console.error('Не удалось инициализировать WebSocket:', e)
     }
   }
 
-  // Очистка ресурсов и закрытие соединения
+  // Закрытие соединения и очистка ресурсов
   const disconnect = () => {
     if (ws) {
       ws.close()
       ws = null
     }
-    if (mockInterval) {
-      clearInterval(mockInterval)
-      mockInterval = null
-    }
-  }
-
-  // Мок-функция для UI-тестирования без запущенного воркера
-  const startMockProgress = () => {
-    disconnect()
-    status.value = 'processing'
-    progress.value = 0
-    message.value = 'Тестовая имитация ML-обработки...'
-
-    mockInterval = setInterval(() => {
-      progress.value += Math.floor(Math.random() * 15) + 10
-      if (progress.value >= 100) {
-        progress.value = 100
-        status.value = 'completed'
-        message.value = 'Обработка успешно завершена'
-        clearInterval(mockInterval!)
-        mockInterval = null
-      }
-    }, 400)
   }
 
   onUnmounted(() => {
@@ -131,6 +114,5 @@ export function useWebSocket() {
     totalItems,
     connect,
     disconnect,
-    startMockProgress,
   }
 }

@@ -7,20 +7,20 @@
 
 export type ConfidenceLevel = 'high' | 'medium' | 'low'
 
-/** Порог «зелёного» уровня: модели можно доверять без проверки */
+/** Порог «зелёного» уровня: совпадает с MATCH_AUTO_THRESHOLD на сервере (>= 0.85) */
 export const HIGH_THRESHOLD = 0.85
-/** Порог «жёлтого» уровня: ниже него — «красный», нужна ручная проверка */
-export const MEDIUM_THRESHOLD = 0.6
+/** Порог «жёлтого» уровня: совпадает с MATCH_REVIEW_THRESHOLD на сервере (>= 0.70) */
+export const MEDIUM_THRESHOLD = 0.70
 
 /**
  * Определяет цвет светофора по уверенности модели (от 0 до 1).
- *   > 85%  → 'high'   (зелёный)
- *   60–85% → 'medium' (жёлтый)
- *   < 60%  → 'low'    (красный), а также если кандидат не найден (null)
+ *   >= 85%  → 'high'   (зелёный, AUTO)
+ *   70–85%  → 'medium' (жёлтый, NEEDS_REVIEW)
+ *   < 70%   → 'low'    (красный, UNMATCHED), а также если кандидат не найден (null)
  */
 export function getConfidenceLevel(score?: number | null): ConfidenceLevel {
   if (score == null) return 'low'
-  if (score > HIGH_THRESHOLD) return 'high'
+  if (score >= HIGH_THRESHOLD) return 'high'
   if (score >= MEDIUM_THRESHOLD) return 'medium'
   return 'low'
 }

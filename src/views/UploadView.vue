@@ -46,9 +46,31 @@ const newSupplierName     = ref('')
 const newSupplierInn      = ref('')
 const isCreatingSupplier  = ref(false)
 
+// ── Валидация ИНН ─────────────────────────────────────────────────────────────
+// ИНН необязателен, но если введён — должен состоять из 10 цифр (юрлицо)
+// или 12 цифр (ИП). Проверка идёт «на лету», пока пользователь печатает.
+const innError = computed(() => {
+  const inn = newSupplierInn.value.trim()
+  if (!inn) return null
+  if (!/^\d+$/.test(inn)) return 'ИНН может содержать только цифры'
+  if (inn.length !== 10 && inn.length !== 12) return 'ИНН должен содержать 10 или 12 цифр'
+  return null
+})
+
+// Название поставщика обязательно и не короче 2 символов (как на бэкенде)
+const supplierNameError = computed(() =>
+  newSupplierName.value.trim().length > 0 && newSupplierName.value.trim().length < 2
+    ? 'Название должно быть не короче 2 символов'
+    : null,
+)
+
+const canCreateSupplier = computed(
+  () => newSupplierName.value.trim().length >= 2 && !innError.value,
+)
+
 // Ссылка на скрытый <input type="file">, чтобы открыть диалог выбора по клику
 const fileInputRef = ref<HTMLInputElement | null>(null)
-const ACCEPTED_EXTENSIONS = ['.csv', '.xls', '.xlsx']
+const ACCEPTED_EXTENSIONS = ['.csv', '.xlsx']
 
 // ── Загрузка справочников при открытии страницы ───────────────────────────────
 onMounted(async () => {
@@ -68,7 +90,7 @@ onMounted(async () => {
 
 // ── Создание поставщика (POST /api/v1/procurement/suppliers) ──────────────────
 async function handleCreateSupplier() {
-  if (!newSupplierName.value.trim()) return
+  if (!canCreateSupplier.value) return
   isCreatingSupplier.value = true
   errorMessage.value = null
   try {
@@ -102,7 +124,7 @@ function validateAndSetFile(file: File) {
   uploadSuccess.value = false
   const isValid = ACCEPTED_EXTENSIONS.some((ext) => file.name.toLowerCase().endsWith(ext))
   if (!isValid) {
-    errorMessage.value = 'Неподдерживаемый формат. Загрузите файл .csv, .xls или .xlsx'
+    errorMessage.value = 'Неподдерживаемый формат. Загрузите файл .csv или .xlsx'
     return
   }
   selectedFile.value = file
@@ -185,7 +207,7 @@ function goToValidation() {
           ref="fileInputRef"
           type="file"
           class="hidden"
-          accept=".csv,.xls,.xlsx"
+          accept=".csv,.xlsx"
           @change="handleFileInputChange"
         />
 
@@ -273,7 +295,7 @@ function goToValidation() {
           </div>
 
           <!-- Прогресс приходит по WebSocket /api/v1/ws/procurement/{session_id} -->
-          <MLProgressBar :session-id="uploadedSessionId" />
+          <MLProgressBar v-if="uploadedSessionId" :session-id="uploadedSessionId" />
         </div>
       </div>
 
@@ -303,13 +325,31 @@ function goToValidation() {
 
               <!-- Мини-форма создания поставщика -->
               <div v-if="showNewSupplierForm" class="mt-3 p-3 space-y-2 rounded-xl bg-zinc-50 ring-1 ring-zinc-200">
-                <input v-model="newSupplierName" type="text" placeholder="Название, напр. ООО «ШинТорг»" class="field" />
-                <input v-model="newSupplierInn" type="text" placeholder="ИНН (необязательно)" class="field font-mono" />
+                <input
+                  v-model="newSupplierName"
+                  type="text"
+                  placeholder="Название, напр. ООО «ШинТорг»"
+                  title="Обязательное поле, минимум 2 символа"
+                  class="field"
+                  :class="{ '!ring-2 !ring-rose-400': supplierNameError }"
+                />
+                <p v-if="supplierNameError" class="text-xs text-rose-600">{{ supplierNameError }}</p>
+                <input
+                  v-model="newSupplierInn"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="12"
+                  placeholder="ИНН (необязательно)"
+                  title="10 цифр для организации или 12 цифр для ИП"
+                  class="field font-mono"
+                  :class="{ '!ring-2 !ring-rose-400': innError }"
+                />
+                <p v-if="innError" class="text-xs text-rose-600">{{ innError }}</p>
                 <BaseButton
                   size="sm"
                   class="w-full"
                   :loading="isCreatingSupplier"
-                  :disabled="!newSupplierName.trim()"
+                  :disabled="!canCreateSupplier"
                   @click="handleCreateSupplier"
                 >
                   Добавить поставщика

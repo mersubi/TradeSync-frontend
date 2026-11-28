@@ -9,8 +9,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import { CheckCircle2, Send, ShieldCheck, Download, RefreshCw, PackageOpen, AlertCircle } from '@lucide/vue'
-import { procurementApi } from '@/api/procurement'
-import type { RawOfferItemSchema, CandidateTire } from '@/api/procurement'
+import { procurementApi, extractApiError } from '@/api/procurement'
+import type { RawOfferItemSchema, CandidateTire, MatchedNomenclatureRow } from '@/api/procurement'
 import { ExportService } from '@/services/ExportService'
 import { getConfidenceLevel, type ConfidenceLevel } from '@/utils/confidence'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -30,7 +30,8 @@ const emit = defineEmits<{
 
 // ── Тип строки таблицы ────────────────────────────────────────────────────────
 // Это «удобная для интерфейса» форма данных. С сервера приходит
-// RawOfferItemSchema, и функция mapBackendItemsToRows переводит её в MatchingRow.
+// RawOfferItemSchema + MatchedNomenclatureRow, и функция mapBackendItemsToRows
+// объединяет их в MatchingRow.
 export interface MatchingRow {
   id: number
   originalSupplierItem: string      // как товар назван в прайсе поставщика
@@ -45,54 +46,8 @@ export interface MatchingRow {
   matchStatus: string
 }
 
-// ── Демо-данные (показываются, пока сессия не выбрана) ────────────────────────
-const defaultMockRows: MatchingRow[] = [
-  {
-    id: 1, originalSupplierItem: 'Шина Michelin X-Ice North 4 205/55 R16', price: 8500, quantity: 12,
-    selectedTireId: 101, initialTireId: 101,
-    systemMatchCandidate: 'Michelin X-Ice North 4 205/55 R16 94T XL', initialCandidateName: 'Michelin X-Ice North 4 205/55 R16 94T XL',
-    candidates: [
-      { tireId: 101, label: 'Michelin X-Ice North 4 205/55 R16 94T XL' },
-      { tireId: 102, label: 'Michelin X-Ice North 4 205/55 R16 91T' },
-    ],
-    confidence: 0.95, matchStatus: 'AUTO',
-  },
-  {
-    id: 2, originalSupplierItem: 'Nokian Hakkapeliitta 10p 185/65 R15', price: 7000, quantity: 8,
-    selectedTireId: 201, initialTireId: 201,
-    systemMatchCandidate: 'Nokian Tyres Hakkapeliitta 10p 185/65 R15', initialCandidateName: 'Nokian Tyres Hakkapeliitta 10p 185/65 R15',
-    candidates: [
-      { tireId: 201, label: 'Nokian Tyres Hakkapeliitta 10p 185/65 R15' },
-      { tireId: 202, label: 'Nokian Tyres Hakkapeliitta 9 185/65 R15' },
-    ],
-    confidence: 0.88, matchStatus: 'AUTO',
-  },
-  {
-    id: 3, originalSupplierItem: 'Pirelli Ice Zero 2 225/45', price: 12000, quantity: 4,
-    selectedTireId: 301, initialTireId: 301,
-    systemMatchCandidate: 'Pirelli Ice Zero 2 225/45 R17 94T XL', initialCandidateName: 'Pirelli Ice Zero 2 225/45 R17 94T XL',
-    candidates: [
-      { tireId: 301, label: 'Pirelli Ice Zero 2 225/45 R17 94T XL' },
-      { tireId: 302, label: 'Pirelli Ice Zero 2 225/45 R18 95T XL' },
-      { tireId: 303, label: 'Pirelli Scorpion Ice Zero 2 225/45 R17' },
-    ],
-    confidence: 0.72, matchStatus: 'NEEDS_REVIEW',
-  },
-  {
-    id: 4, originalSupplierItem: 'Резина летняя Bridgestone 205/55 R16', price: 9000, quantity: 10,
-    selectedTireId: 401, initialTireId: 401,
-    systemMatchCandidate: 'Bridgestone Turanza T005 205/55 R16 91V', initialCandidateName: 'Bridgestone Turanza T005 205/55 R16 91V',
-    candidates: [
-      { tireId: 401, label: 'Bridgestone Turanza T005 205/55 R16 91V' },
-      { tireId: 402, label: 'Bridgestone Potenza Sport 225/45 R17' },
-      { tireId: 403, label: 'Bridgestone Alenza 001 215/60 R17' },
-    ],
-    confidence: 0.45, matchStatus: 'UNMATCHED',
-  },
-]
-
-// structuredClone делает глубокую копию, чтобы правки не портили исходные демо-данные
-const rows         = ref<MatchingRow[]>(structuredClone(defaultMockRows))
+// ── Состояние ─────────────────────────────────────────────────────────────────
+const rows         = ref<MatchingRow[]>([])
 const isLoading    = ref(false)
 const isSubmitting = ref(false)
 const isApproving  = ref(false)
@@ -124,8 +79,21 @@ const filters = computed(() => [
 ])
 
 // ── Преобразование данных сервера в строки таблицы ────────────────────────────
-function mapBackendItemsToRows(items: RawOfferItemSchema[]): MatchingRow[] {
-  return items.map((item) => {
+function mapBackendItemsToRows(
+  items: RawOfferItemSchema[],
+  matchedRows: MatchedNomenclatureRow[],
+): MatchingRow[] {
+  // Словарь ID эталонной шины -> её название из таблицы сопоставлений
+  const enterpriseNames = new Map<number, string>()
+  for (const mr of matchedRows) {
+    if (mr.enterprise_id && mr.enterprise_name) {
+      enterpriseNames.set(mr.enterprise_id, mr.enterprise_name)
+    }
+  }
+
+  const sortedItems = [...items].sort((a, b) => a.id - b.id)
+
+  return sortedItems.map((item, index) => {
     // Собираем список кандидатов без дубликатов
     const cands: Array<{ tireId: number | null; label: string }> = []
     for (const c of (item.candidates ?? []) as CandidateTire[]) {
@@ -134,13 +102,17 @@ function mapBackendItemsToRows(items: RawOfferItemSchema[]): MatchingRow[] {
       if (!cands.some((e) => e.label === label)) cands.push({ tireId: tid, label })
     }
 
-    const matchedLabel =
-      item.matched_tire?.sku ||
-      cands[0]?.label ||
-      (item.matched_tire_id ? `Шина #${item.matched_tire_id}` : 'Не сопоставлено')
-    const matchedId = item.matched_tire_id ?? cands[0]?.tireId ?? null
+    const matchedRowByIndex = matchedRows[index]
+    const matchedId = item.matched_tire_id ?? null
+    const matchedLabel = matchedId
+      ? item.matched_tire?.sku ||
+        enterpriseNames.get(matchedId) ||
+        (matchedRowByIndex?.enterprise_id === matchedId ? matchedRowByIndex.enterprise_name : undefined) ||
+        cands.find((c) => c.tireId === matchedId)?.label ||
+        `Шина #${matchedId}`
+      : '— Не сопоставлено (выберите шину) —'
 
-    // Текущее сопоставление всегда должно быть первым вариантом в списке
+    // Текущее состояние всегда должно быть первым вариантом в списке
     if (!cands.some((c) => c.label === matchedLabel)) {
       cands.unshift({ tireId: matchedId, label: matchedLabel })
     }
@@ -165,18 +137,24 @@ function mapBackendItemsToRows(items: RawOfferItemSchema[]): MatchingRow[] {
   })
 }
 
-// ── Загрузка позиций сессии ───────────────────────────────────────────────────
+// ── Загрузка позиций сессии с сервера ─────────────────────────────────────────
 async function loadSessionMatches() {
   if (!props.sessionId) {
-    rows.value = structuredClone(defaultMockRows)
+    rows.value = []
     return
   }
   isLoading.value = true
   errorMessage.value = null
   try {
-    const detail = await procurementApi.getSessionDetails(props.sessionId)
-    rows.value = mapBackendItemsToRows(detail.raw_offer_items ?? [])
+    // Параллельно запрашиваем детали сессии и таблицу сопоставлений,
+    // чтобы получить полные названия эталонных шин (enterprise_name)
+    const [detail, matchedTable] = await Promise.all([
+      procurementApi.getSessionDetails(props.sessionId),
+      procurementApi.getMatchedTable(props.sessionId).catch(() => [] as MatchedNomenclatureRow[]),
+    ])
+    rows.value = mapBackendItemsToRows(detail.raw_offer_items ?? [], matchedTable)
   } catch (err: any) {
+    rows.value = []
     errorMessage.value = err?.response?.data?.detail || 'Не удалось загрузить позиции сессии'
   } finally {
     isLoading.value = false
@@ -202,7 +180,11 @@ function onCandidateSelect(row: MatchingRow, newLabel: string) {
 
 // Строки, в которых пользователь изменил выбор модели
 const changedItems = computed(() =>
-  rows.value.filter((r) => r.selectedTireId !== r.initialTireId || r.systemMatchCandidate !== r.initialCandidateName),
+  rows.value.filter(
+    (r) =>
+      r.selectedTireId !== null &&
+      (r.selectedTireId !== r.initialTireId || r.systemMatchCandidate !== r.initialCandidateName),
+  ),
 )
 
 // Показать зелёное уведомление на 3 секунды
@@ -213,26 +195,17 @@ function flashSuccess(text: string) {
 
 // ── Отправка исправлений (PATCH /api/v1/procurement/items/{item_id}) ──────────
 async function submitCorrections() {
-  if (changedItems.value.length === 0) return
+  if (!props.sessionId || changedItems.value.length === 0) return
   isSubmitting.value = true
   errorMessage.value = null
   try {
-    if (props.sessionId) {
-      for (const item of changedItems.value) {
-        if (item.selectedTireId) await procurementApi.manualRematchItem(item.id, item.selectedTireId)
+    for (const item of changedItems.value) {
+      if (item.selectedTireId) {
+        await procurementApi.manualRematchItem(item.id, item.selectedTireId)
       }
-      await loadSessionMatches()
-      emit('updated')
-    } else {
-      // Демо-режим: имитируем ответ сервера
-      await new Promise((resolve) => setTimeout(resolve, 600))
-      changedItems.value.forEach((item) => {
-        item.initialCandidateName = item.systemMatchCandidate
-        item.initialTireId = item.selectedTireId
-        item.confidence = 1   // ручная привязка = 100% уверенности
-        item.matchStatus = 'MANUAL'
-      })
     }
+    await loadSessionMatches()
+    emit('updated')
     flashSuccess('Исправления сохранены — модель учтёт их при дообучении')
   } catch (err: any) {
     errorMessage.value = err?.response?.data?.detail || 'Ошибка при сохранении исправлений'
@@ -257,17 +230,15 @@ async function handleApproveSession() {
   }
 }
 
-// ── Скачать таблицу сопоставления (XLSX) ──────────────────────────────────────
+// ── Скачать таблицу сопоставления (XLSX) с сервера ────────────────────────────
 async function handleDownloadMatched() {
-  if (!props.sessionId) {
-    ExportService.exportToExcel(rows.value, 'matched_table')
-    return
-  }
+  if (!props.sessionId) return
+  errorMessage.value = null
   try {
     const blob = await procurementApi.downloadMatchedTable(props.sessionId, 'xlsx')
     ExportService.downloadBlob(blob, `matched_session_${props.sessionId}.xlsx`)
-  } catch {
-    errorMessage.value = 'Ошибка при скачивании таблицы'
+  } catch (err: any) {
+    errorMessage.value = await extractApiError(err, 'Ошибка при скачивании таблицы')
   }
 }
 
@@ -288,19 +259,21 @@ const matchStatusLabels: Record<string, string> = {
         <h2 class="text-base font-semibold text-zinc-900">
           Результаты сопоставления
           <span v-if="sessionId" class="ml-1 font-mono text-sm text-zinc-400">#{{ sessionId }}</span>
-          <span v-else class="ml-2 px-2 py-0.5 rounded-full bg-zinc-100 text-xs font-medium text-zinc-500">демо</span>
         </h2>
         <p class="mt-0.5 text-sm text-zinc-500">
           Для жёлтых и красных строк выберите правильную шину из списка — это дообучит модель.
         </p>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <BaseButton v-if="sessionId" variant="ghost" size="sm" :icon="RefreshCw" :loading="isLoading" @click="loadSessionMatches">
+      <div v-if="sessionId" class="flex flex-wrap items-center gap-2">
+        <BaseButton variant="ghost" size="sm" :icon="RefreshCw" :loading="isLoading" @click="loadSessionMatches">
           Обновить
         </BaseButton>
-        <BaseButton variant="secondary" size="sm" :icon="Download" @click="handleDownloadMatched">XLSX</BaseButton>
+        <BaseButton variant="secondary" size="sm" :icon="Download" :disabled="rows.length === 0" @click="handleDownloadMatched">
+          XLSX
+        </BaseButton>
         <BaseButton
+          v-if="sessionStatus !== 'APPROVED'"
           variant="secondary"
           size="sm"
           :icon="Send"
@@ -315,10 +288,12 @@ const matchStatusLabels: Record<string, string> = {
           >{{ changedItems.length }}</span>
         </BaseButton>
         <BaseButton
-          v-if="sessionId && sessionStatus !== 'APPROVED'"
+          v-if="sessionStatus !== 'APPROVED'"
           size="sm"
           :icon="ShieldCheck"
           :loading="isApproving"
+          :disabled="rows.length === 0 || sessionStatus !== 'COMPLETED'"
+          :title="sessionStatus !== 'COMPLETED' ? 'Утверждение доступно только после завершения ML-обработки (COMPLETED)' : 'Утвердить сопоставления сессии'"
           @click="handleApproveSession"
         >
           Утвердить сессию
@@ -343,7 +318,7 @@ const matchStatusLabels: Record<string, string> = {
     </div>
 
     <!-- ── Фильтры-«чипы» по светофору ─────────────────────────────────────── -->
-    <div class="flex flex-wrap gap-2 px-6 pb-4 border-b border-zinc-100">
+    <div v-if="sessionId && rows.length > 0" class="flex flex-wrap gap-2 px-6 pb-4 border-b border-zinc-100">
       <button
         v-for="f in filters"
         :key="f.key"
@@ -360,7 +335,14 @@ const matchStatusLabels: Record<string, string> = {
 
     <!-- ── Пустое состояние ────────────────────────────────────────────────── -->
     <EmptyState
-      v-if="!isLoading && visibleRows.length === 0"
+      v-if="!sessionId"
+      :icon="PackageOpen"
+      title="Сессия не выбрана"
+      hint="Выберите закупочную сессию слева или загрузите новый прайс-лист."
+    />
+
+    <EmptyState
+      v-else-if="!isLoading && visibleRows.length === 0"
       :icon="PackageOpen"
       :title="rows.length === 0 ? 'В сессии пока нет позиций' : 'Нет строк в этой категории'"
       :hint="rows.length === 0 ? 'Дождитесь окончания ML-обработки или загрузите прайс заново.' : 'Выберите другой фильтр выше.'"
@@ -393,9 +375,12 @@ const matchStatusLabels: Record<string, string> = {
               {{ item.price.toLocaleString('ru-RU') }} ₽
             </td>
 
-            <!-- Эталон: уверенные — просто текст, остальные — выпадающий список -->
+            <!-- Эталон: уверенные или уже утверждённая сессия — просто текст, остальные — выпадающий список -->
             <td class="px-6 py-4">
-              <p v-if="getConfidenceLevel(item.confidence) === 'high'" class="font-medium text-zinc-800">
+              <p
+                v-if="sessionStatus === 'APPROVED' || (getConfidenceLevel(item.confidence) === 'high' && item.matchStatus !== 'UNMATCHED')"
+                class="font-medium text-zinc-800"
+              >
                 {{ item.systemMatchCandidate }}
               </p>
               <select

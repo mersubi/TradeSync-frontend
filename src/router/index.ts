@@ -9,6 +9,8 @@ declare module 'vue-router' {
   interface RouteMeta {
     requiresAuth?: boolean
     allowedRoles?: UserRole[]
+    /** Заголовок страницы — показывается во вкладке браузера */
+    title?: string
   }
 }
 
@@ -25,31 +27,31 @@ const routes: RouteRecordRaw[] = [
     path: '/login',
     name: 'Login',
     component: LoginView,
-    meta: { requiresAuth: false },
+    meta: { requiresAuth: false, title: 'Вход в систему' },
   },
   {
     path: '/',
     name: 'Dashboard',
     component: DashboardView,
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, title: 'Обзор закупок' },
   },
   {
     path: '/upload',
     name: 'Upload',
     component: UploadView,
-    meta: { requiresAuth: true, allowedRoles: ['Buyer', 'Admin', 'Operator'] },
+    meta: { requiresAuth: true, allowedRoles: ['Buyer', 'Admin', 'Operator'], title: 'Загрузка прайс-листа' },
   },
   {
     path: '/validation',
     name: 'Validation',
     component: ValidationView,
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, title: 'Проверка сопоставления' },
   },
   {
     path: '/matrix',
     name: 'Matrix',
     component: MatrixView,
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, title: 'Матрица цен и сплит' },
   },
   {
     path: '/:pathMatch(.*)*',
@@ -80,6 +82,13 @@ router.beforeEach((to, _from) => {
   if (allowedRoles && allowedRoles.length > 0 && !auth.hasRole(allowedRoles)) {
     return { name: 'Dashboard', query: { unauthorized: '1' } }
   }
+})
+
+// ── Заголовок вкладки браузера ────────────────────────────────────────────────
+// После каждого перехода меняем document.title, чтобы пользователь видел,
+// на какой странице он находится (например: «Матрица цен и сплит · TradeSync»).
+router.afterEach((to) => {
+  document.title = to.meta.title ? `${to.meta.title} · TradeSync` : 'TradeSync'
 })
 
 export default router

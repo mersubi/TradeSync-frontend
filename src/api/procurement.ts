@@ -35,8 +35,31 @@ export interface CandidateTire {
   id?: number
   sku: string
   search_text?: string
+  score?: number
   confidence_score?: number
   similarity?: number
+}
+
+/**
+ * Извлекает текст ошибки detail из ответа FastAPI, включая ответы с responseType: 'blob'.
+ */
+export async function extractApiError(err: any, fallback: string): Promise<string> {
+  const data = err?.response?.data
+  if (data instanceof Blob) {
+    try {
+      const text = await data.text()
+      const parsed = JSON.parse(text)
+      if (typeof parsed?.detail === 'string') return parsed.detail
+      if (parsed?.detail) return JSON.stringify(parsed.detail)
+    } catch {
+      // Если тело не JSON — возвращаем fallback
+    }
+  } else if (typeof data?.detail === 'string') {
+    return data.detail
+  } else if (data?.detail) {
+    return JSON.stringify(data.detail)
+  }
+  return err?.message || fallback
 }
 
 export interface RawOfferItemSchema {

@@ -9,21 +9,21 @@ import { Loader2, CheckCircle2, AlertCircle, Cpu, RefreshCw } from '@lucide/vue'
 
 // ── Props / Emits ─────────────────────────────────────────────────────────────
 const props = defineProps<{
-  sessionId?: number | null
+  sessionId: number
   autoConnect?: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'completed', sessionId?: number | null): void
+  (e: 'completed', sessionId: number): void
 }>()
 
 // Композабл возвращает реактивные переменные: при каждом сообщении
 // от сервера они обновляются, и шаблон перерисовывается сам.
-const { progress, status, message, matchedItems, totalItems, connect, startMockProgress } = useWebSocket()
+const { progress, status, message, matchedItems, totalItems, connect } = useWebSocket()
 
 // ── Подключение к WebSocket ───────────────────────────────────────────────────
 onMounted(() => {
-  if (props.sessionId && props.autoConnect !== false) connect(props.sessionId)
+  if (props.autoConnect !== false) connect(props.sessionId)
 })
 
 // Если родитель передал новую сессию — переподключаемся
@@ -90,17 +90,17 @@ const statusText = computed(() => {
 
     <div class="flex items-center justify-between gap-2 mt-4">
       <span class="text-xs font-mono text-zinc-400">
-        {{ sessionId ? `WebSocket · сессия #${sessionId}` : 'Демо-режим' }}
+        WebSocket · сессия #{{ sessionId }}
       </span>
       <button
         type="button"
         class="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-zinc-900
                disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         :disabled="status === 'processing'"
-        @click="sessionId ? connect(sessionId) : startMockProgress()"
+        @click="connect(sessionId)"
       >
         <RefreshCw class="w-3.5 h-3.5" />
-        {{ sessionId ? 'Переподключить' : 'Тест прогресса' }}
+        Переподключить
       </button>
     </div>
   </div>

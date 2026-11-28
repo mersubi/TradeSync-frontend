@@ -56,7 +56,7 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="flex h-screen overflow-hidden bg-zinc-50">
+  <div class="flex h-screen min-w-[320px] overflow-hidden bg-zinc-50">
     <!-- ═════════════ САЙДБАР ═════════════ -->
     <aside class="flex flex-col w-64 shrink-0 bg-zinc-950 text-zinc-400">
       <!-- Логотип -->
