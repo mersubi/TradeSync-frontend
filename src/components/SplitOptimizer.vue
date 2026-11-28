@@ -1,12 +1,31 @@
-<!-- src/components/SplitOptimizer.vue -->
+<!-- src/components/SplitOptimizer.vue
+     Оптимизатор сплита заказа (MILP).
+     Сервер решает задачу целочисленного линейного программирования:
+     как распределить заказ между поставщиками, чтобы итоговый чек был минимальным
+     (с учётом кратности упаковок и минимальных партий). Здесь мы показываем
+     результат: итог, экономию, доли поставщиков, спецификацию и кнопки экспорта.
+-->
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-// Строго импортируем иконки только из @lucide/vue
-import { DollarSign, TrendingDown, PieChart, ShoppingCart, Check, Download, FileSpreadsheet, FileJson } from '@lucide/vue'
-// Импортируем сервис экспорта
+import { ref, computed, watch } from 'vue'
+import { TrendingDown, Wallet, PieChart, Play, FileSpreadsheet, FileJson, FileCode2, AlertCircle, Calculator } from '@lucide/vue'
 import { ExportService } from '@/services/ExportService'
+import { procurementApi, extractApiError } from '@/api/procurement'
+import type { DemandItemCreate } from '@/api/procurement'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseCard from '@/components/ui/BaseCard.vue'
+import EmptyState from '@/components/ui/EmptyState.vue'
 
-// Тип для отдельной позиции в закупке
+// ── Props / Emits ─────────────────────────────────────────────────────────────
+const props = defineProps<{
+  sessionId?: number | null
+  defaultDemand?: DemandItemCreate[]   // потребность; если не передана — собираем из сессии
+}>()
+
+const emit = defineEmits<{
+  (e: 'approved', sessionId: number): void
+}>()
+
+// ── Типы ──────────────────────────────────────────────────────────────────────
 interface PurchaseItem {
   id: number
   name: string
@@ -16,269 +35,318 @@ interface PurchaseItem {
   totalPrice: number
 }
 
-// Тип для доли поставщика
 interface SupplierSplit {
   supplierName: string
   itemCount: number
   totalCost: number
-  colorClass: string
+  colorIndex: number   // номер цвета в палитре PALETTE
 }
 
-// Тип для сводки оптимизации
 interface OptimizerSummary {
   totalCost: number
   totalSavings: number
+  savingsPercent: number
+  solverMethod?: string
   split: SupplierSplit[]
 }
 
-// Моковые данные для матрицы сплит-оптимизатора
-const summary = ref<OptimizerSummary>({
-  totalCost: 250000,
-  totalSavings: 35000,
-  split: [
-    { supplierName: 'Поставщик А', itemCount: 5, totalCost: 150000, colorClass: 'bg-indigo-500' },
-    { supplierName: 'Поставщик Б', itemCount: 2, totalCost: 100000, colorClass: 'bg-emerald-500' }
-  ]
-})
+// ── Палитра поставщиков ───────────────────────────────────────────────────────
+const PALETTE = [
+  { bar: 'bg-lime-400',    badge: 'bg-lime-100 text-lime-800' },
+  { bar: 'bg-zinc-800',    badge: 'bg-zinc-200 text-zinc-800' },
+  { bar: 'bg-emerald-500', badge: 'bg-emerald-100 text-emerald-800' },
+  { bar: 'bg-teal-300',    badge: 'bg-teal-100 text-teal-800' },
+  { bar: 'bg-amber-400',   badge: 'bg-amber-100 text-amber-800' },
+]
 
-const items = ref<PurchaseItem[]>([
-  {
-    id: 1,
-    name: 'Michelin X-Ice North 4 205/55 R16',
-    quantity: 10,
-    selectedSupplier: 'Поставщик А',
-    unitPrice: 8500,
-    totalPrice: 85000
-  },
-  {
-    id: 2,
-    name: 'Nokian Tyres Hakkapeliitta 10p 185/65 R15',
-    quantity: 4,
-    selectedSupplier: 'Поставщик Б',
-    unitPrice: 7000,
-    totalPrice: 28000
-  },
-  {
-    id: 3,
-    name: 'Pirelli Ice Zero 2 225/45 R17',
-    quantity: 4,
-    selectedSupplier: 'Поставщик А',
-    unitPrice: 12000,
-    totalPrice: 48000
-  },
-  {
-    id: 4,
-    name: 'КиК КС740 6x16/5x114.3',
-    quantity: 4,
-    selectedSupplier: 'Поставщик А',
-    unitPrice: 4250,
-    totalPrice: 17000
-  },
-  {
-    id: 5,
-    name: 'Bridgestone Turanza T005 205/55 R16',
-    quantity: 8,
-    selectedSupplier: 'Поставщик Б',
-    unitPrice: 9000,
-    totalPrice: 72000
+// ── Состояние (заполняется только реальным ответом сервера) ───────────────────
+const summary       = ref<OptimizerSummary | null>(null)
+const items         = ref<PurchaseItem[]>([])
+const isOptimizing  = ref(false)
+const optimizeError = ref<string | null>(null)
+
+// ── Запуск расчёта на сервере (POST /api/v1/procurement/{id}/optimize) ────────
+async function runBackendOptimization() {
+  if (!props.sessionId) return
+  isOptimizing.value = true
+  optimizeError.value = null
+
+  try {
+    // 1) Потребность: если не передана, берём по каждой сопоставленной шине
+    //    количество из прайса (но не больше 4 шт. — стандартный комплект)
+    let demandPayload = props.defaultDemand
+    const detail = await procurementApi.getSessionDetails(props.sessionId)
+    if (!demandPayload || demandPayload.length === 0) {
+      const tireMap = new Map<number, number>()
+      for (const offer of detail.raw_offer_items ?? []) {
+        if (offer.matched_tire_id) {
+          const prev = tireMap.get(offer.matched_tire_id) ?? 0
+          tireMap.set(offer.matched_tire_id, Math.max(prev, Math.min(offer.quantity, 4)))
+        }
+      }
+      demandPayload = Array.from(tireMap, ([tire_id, required_qty]) => ({ tire_id, required_qty }))
+    }
+
+    if (demandPayload.length === 0) {
+      summary.value = null
+      items.value = []
+      optimizeError.value = 'В сессии нет сопоставленных позиций для расчёта сплита. Сначала проверьте валидацию.'
+      return
+    }
+
+    // 2) Проверяем статус сессии: оптимизировать можно только COMPLETED (после утверждения) или APPROVED
+    if (detail.status === 'PENDING' || detail.status === 'PROCESSING') {
+      summary.value = null
+      items.value = []
+      optimizeError.value = 'Сессия ещё обрабатывается ML-моделью. Дождитесь завершения на шаге валидации.'
+      return
+    }
+    if (detail.status === 'FAILED') {
+      summary.value = null
+      items.value = []
+      optimizeError.value = 'Обработка сессии завершилась с ошибкой. Загрузите прайс-лист повторно.'
+      return
+    }
+    if (detail.status === 'COMPLETED') {
+      await procurementApi.approveSession(props.sessionId, true)
+      emit('approved', props.sessionId)
+    }
+
+    // 3) Запрос к MILP-решателю
+    const res = await procurementApi.optimizeSession(props.sessionId, {
+      demand: demandPayload,
+    })
+
+    // 4) Переводим ответ сервера в строки спецификации
+    items.value = res.allocations.map((a, idx) => ({
+      id: a.offer_item_id || idx + 1,
+      name: a.sku || `Шина #${a.tire_id}`,
+      quantity: a.qty,
+      selectedSupplier: a.supplier_name || (a.supplier_id ? `Поставщик #${a.supplier_id}` : 'Основной склад'),
+      unitPrice: a.price,
+      totalPrice: a.total,
+    }))
+
+    // 5) Считаем долю каждого поставщика в заказе
+    const splitMap = new Map<string, { itemCount: number; totalCost: number }>()
+    for (const row of items.value) {
+      const cur = splitMap.get(row.selectedSupplier) ?? { itemCount: 0, totalCost: 0 }
+      cur.itemCount += 1
+      cur.totalCost += row.totalPrice
+      splitMap.set(row.selectedSupplier, cur)
+    }
+
+    summary.value = {
+      totalCost: res.total_cost,
+      totalSavings: res.savings,
+      savingsPercent: Math.round(res.savings_percent),
+      solverMethod: res.solver_method,
+      split: Array.from(splitMap, ([supplierName, val], i) => ({
+        supplierName,
+        ...val,
+        colorIndex: i % PALETTE.length,
+      })),
+    }
+  } catch (err: any) {
+    summary.value = null
+    items.value = []
+    optimizeError.value = err?.response?.data?.detail || 'Не удалось выполнить оптимизацию на сервере'
+  } finally {
+    isOptimizing.value = false
   }
-])
-
-// Вспомогательная функция для форматирования валюты (рубли)
-const formatCurrency = (value: number) => {
-  return new Intl.NumberFormat('ru-RU', {
-    style: 'currency',
-    currency: 'RUB',
-    maximumFractionDigits: 0
-  }).format(value)
 }
 
-// Вычисляем процент сплита для визуального бара
-const totalSplitCost = computed(() => {
-  return summary.value.split.reduce((acc, curr) => acc + curr.totalCost, 0)
-})
+// При смене сессии сбрасываем прошлый расчёт и запускаем новый
+watch(
+  () => props.sessionId,
+  (newId) => {
+    summary.value = null
+    items.value = []
+    optimizeError.value = null
+    if (newId) runBackendOptimization()
+  },
+  { immediate: true },
+)
 
-// Получаем цвет фона для бейджа поставщика в таблице
-const getSupplierBadgeClass = (supplierName: string) => {
-  const supplier = summary.value.split.find(s => s.supplierName === supplierName)
-  // Используем прозрачные версии цветов из сплита
-  if (supplier?.colorClass === 'bg-indigo-500') return 'bg-indigo-100 text-indigo-800 border-indigo-200'
-  if (supplier?.colorClass === 'bg-emerald-500') return 'bg-emerald-100 text-emerald-800 border-emerald-200'
-  return 'bg-gray-100 text-gray-800 border-gray-200'
+// ── Вспомогательные вычисления ────────────────────────────────────────────────
+const formatCurrency = (value: number) =>
+  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(value)
+
+// Сумма всех долей — для расчёта ширины сегментов полосы (защита от деления на 0)
+const totalSplitCost = computed(() =>
+  (summary.value?.split.reduce((acc, s) => acc + s.totalCost, 0) ?? 0) || 1,
+)
+
+// Цвет бейджа поставщика в таблице спецификации
+function supplierBadge(name: string): string {
+  const s = summary.value?.split.find((p) => p.supplierName === name)
+  return s ? PALETTE[s.colorIndex].badge : 'bg-zinc-100 text-zinc-700'
 }
 
-// Функции для обработки экспорта
-const handleExportExcel = () => {
-  // Экспортируем только список элементов заказа в CSV (как имитацию Excel)
-  ExportService.exportToExcel(items.value, 'optimization_results')
+// ── Экспорт ───────────────────────────────────────────────────────────────────
+function handleExportExcel() {
+  if (!props.sessionId || items.value.length === 0) return
+  ExportService.exportToExcel(items.value, `optimization_session_${props.sessionId}`)
 }
 
-const handleExportJson = () => {
-  // Экспортируем все данные: и сводку, и элементы заказа
-  const exportData = {
-    summary: summary.value,
-    items: items.value
+// JSON: с сервера (формат 1С CommerceML JSON)
+async function handleExportJson() {
+  if (!props.sessionId) return
+  optimizeError.value = null
+  try {
+    const blob = await procurementApi.export1C(props.sessionId, 'json')
+    ExportService.downloadBlob(blob, `session_${props.sessionId}_1c.json`)
+  } catch (err: any) {
+    optimizeError.value = await extractApiError(err, 'Ошибка при выгрузке JSON из 1С-модуля')
   }
-  ExportService.exportToJson(exportData, 'optimization_results')
+}
+
+// CommerceML 2.08 XML — стандартный формат обмена с 1С
+async function handleExport1CXml() {
+  if (!props.sessionId) return
+  optimizeError.value = null
+  try {
+    const blob = await procurementApi.export1C(props.sessionId, 'xml')
+    ExportService.downloadBlob(blob, `session_${props.sessionId}_commerceml.xml`)
+  } catch (err: any) {
+    optimizeError.value = await extractApiError(err, 'Ошибка при выгрузке CommerceML XML')
+  }
 }
 </script>
 
 <template>
-  <div class="flex flex-col gap-6 w-full max-w-6xl mx-auto">
-    <!-- Заголовок страницы и действия (Экспорт) -->
-    <div class="flex items-center justify-between mb-2">
+  <div class="space-y-6">
+    <!-- ── Заголовок блока ─────────────────────────────────────────────────── -->
+    <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
-        <h1 class="text-2xl font-bold text-gray-900">Матрица Сплит-Оптимизатора</h1>
-        <p class="text-gray-500 mt-1">Результаты распределения заказа для достижения минимального чека</p>
+        <h2 class="text-xl font-semibold tracking-tight text-zinc-900">Оптимальный сплит заказа</h2>
+        <p class="mt-0.5 text-sm text-zinc-500">
+          Алгоритм MILP подбирает поставщика для каждой позиции так, чтобы итоговый чек был минимальным.
+        </p>
       </div>
-      
-      <!-- Блок действий (кнопки экспорта) -->
-      <div class="flex items-center gap-3">
-        <button 
-          @click="handleExportExcel"
-          class="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
-        >
-          <FileSpreadsheet class="w-4 h-4" />
-          Скачать Excel
-        </button>
-        <button 
-          @click="handleExportJson"
-          class="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"
-        >
-          <FileJson class="w-4 h-4" />
-          Скачать JSON
-        </button>
-      </div>
+      <BaseButton v-if="sessionId" :icon="Play" :loading="isOptimizing" @click="runBackendOptimization">
+        {{ isOptimizing ? 'Считаем…' : 'Рассчитать сплит' }}
+      </BaseButton>
     </div>
 
-    <!-- Верхняя секция: Сводка (Дашборд) -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-      
-      <!-- Карточка: Итоговый чек -->
-      <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 flex items-center gap-4">
-        <div class="p-3 bg-blue-50 text-blue-600 rounded-lg">
-          <DollarSign class="w-6 h-6" />
-        </div>
-        <div>
-          <p class="text-sm font-medium text-gray-500">Итоговый чек</p>
-          <p class="text-2xl font-bold text-gray-900">{{ formatCurrency(summary.totalCost) }}</p>
-        </div>
-      </div>
+    <p
+      v-if="optimizeError"
+      class="flex items-center gap-2 p-3 rounded-xl bg-rose-50 text-sm text-rose-700 ring-1 ring-rose-200"
+    >
+      <AlertCircle class="w-4 h-4 shrink-0" /> {{ optimizeError }}
+    </p>
 
-      <!-- Карточка: Экономия -->
-      <div class="bg-white p-6 rounded-xl shadow-sm border border-emerald-200 relative overflow-hidden">
-        <div class="absolute right-0 top-0 opacity-5 w-24 h-24 transform translate-x-4 -translate-y-4">
-          <TrendingDown class="w-full h-full" />
-        </div>
-        <div class="flex items-center gap-4 relative z-10">
-          <div class="p-3 bg-emerald-50 text-emerald-600 rounded-lg">
-            <TrendingDown class="w-6 h-6" />
-          </div>
-          <div>
-            <p class="text-sm font-medium text-gray-500">Экономия от рынка</p>
-            <p class="text-2xl font-bold text-emerald-600">{{ formatCurrency(summary.totalSavings) }}</p>
-          </div>
-        </div>
-      </div>
+    <!-- Если расчёт ещё не выполнен -->
+    <BaseCard v-if="!summary">
+      <EmptyState
+        :icon="Calculator"
+        :title="isOptimizing ? 'Выполняется расчёт MILP…' : 'Расчёт сплита ещё не выполнен'"
+        :hint="sessionId ? 'Нажмите «Рассчитать сплит», чтобы получить оптимальное распределение заказа с сервера.' : 'Выберите закупочную сессию выше.'"
+      >
+        <BaseButton v-if="sessionId && !isOptimizing" :icon="Play" @click="runBackendOptimization">
+          Рассчитать сплит
+        </BaseButton>
+      </EmptyState>
+    </BaseCard>
 
-      <!-- Карточка: Сплит по поставщикам -->
-      <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 flex flex-col justify-center">
-        <div class="flex items-center gap-2 mb-3">
-          <PieChart class="w-5 h-5 text-gray-400" />
-          <p class="text-sm font-medium text-gray-500">Доли поставщиков</p>
-        </div>
-        
-        <!-- Прогресс-бар сплита -->
-        <div class="w-full h-3 rounded-full flex overflow-hidden mb-3">
-          <div 
-            v-for="part in summary.split" 
-            :key="part.supplierName"
-            :class="part.colorClass"
-            :style="{ width: `${(part.totalCost / totalSplitCost) * 100}%` }"
-            :title="`${part.supplierName}: ${formatCurrency(part.totalCost)}`"
-          ></div>
-        </div>
-        
-        <!-- Легенда -->
-        <div class="flex items-center justify-between text-xs text-gray-600">
-          <div v-for="part in summary.split" :key="part.supplierName" class="flex items-center gap-1.5">
-            <div class="w-2 h-2 rounded-full" :class="part.colorClass"></div>
-            <span>{{ part.supplierName }} ({{ part.itemCount }} поз.)</span>
+    <template v-else>
+      <!-- ── Итоговые показатели ───────────────────────────────────────────── -->
+      <div class="grid gap-4 md:grid-cols-3">
+        <!-- Экономия — главный показатель, выделен тёмной карточкой -->
+        <div class="relative p-6 overflow-hidden rounded-2xl bg-zinc-950">
+          <div class="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-brand-400/25 blur-2xl pointer-events-none" />
+          <div class="relative">
+            <div class="flex items-center gap-2 text-sm text-zinc-400">
+              <TrendingDown class="w-4 h-4 text-brand-400" /> Экономия
+            </div>
+            <p class="mt-2 text-3xl font-semibold font-mono tabular-nums text-brand-400">
+              {{ formatCurrency(summary.totalSavings) }}
+            </p>
+            <p class="mt-1 text-xs text-zinc-500">−{{ summary.savingsPercent }}% от цены без оптимизации</p>
           </div>
         </div>
+
+        <!-- Итоговый чек -->
+        <div class="p-6 bg-white rounded-2xl ring-1 ring-zinc-200/70 shadow-soft">
+          <div class="flex items-center gap-2 text-sm text-zinc-500">
+            <Wallet class="w-4 h-4" /> Итоговый чек
+          </div>
+          <p class="mt-2 text-3xl font-semibold font-mono tabular-nums text-zinc-900">
+            {{ formatCurrency(summary.totalCost) }}
+          </p>
+          <p class="mt-1 text-xs font-mono text-zinc-400">решатель: {{ summary.solverMethod ?? '—' }}</p>
+        </div>
+
+        <!-- Доли поставщиков -->
+        <div class="p-6 bg-white rounded-2xl ring-1 ring-zinc-200/70 shadow-soft">
+          <div class="flex items-center gap-2 text-sm text-zinc-500">
+            <PieChart class="w-4 h-4" /> Доли поставщиков
+          </div>
+          <!-- Полоса из сегментов: ширина каждого = доля поставщика в сумме -->
+          <div class="flex w-full h-2.5 mt-4 overflow-hidden rounded-full bg-zinc-100 gap-0.5">
+            <div
+              v-for="part in summary.split"
+              :key="part.supplierName"
+              :class="PALETTE[part.colorIndex].bar"
+              :style="{ width: `${(part.totalCost / totalSplitCost) * 100}%` }"
+              :title="`${part.supplierName}: ${formatCurrency(part.totalCost)}`"
+            />
+          </div>
+          <ul class="mt-4 space-y-1.5">
+            <li v-for="part in summary.split" :key="part.supplierName" class="flex items-center justify-between text-xs">
+              <span class="flex items-center gap-2 text-zinc-700">
+                <span class="w-2 h-2 rounded-full" :class="PALETTE[part.colorIndex].bar" />
+                {{ part.supplierName }}
+              </span>
+              <span class="font-mono text-zinc-500">{{ Math.round((part.totalCost / totalSplitCost) * 100) }}%</span>
+            </li>
+          </ul>
+        </div>
       </div>
 
-    </div>
+      <!-- ── Спецификация заказа ───────────────────────────────────────────── -->
+      <BaseCard title="Спецификация заказа" :subtitle="`${items.length} позиций`" :padded="false">
+        <template #actions>
+          <BaseButton variant="secondary" size="sm" :icon="FileSpreadsheet" @click="handleExportExcel">Excel</BaseButton>
+          <BaseButton variant="secondary" size="sm" :icon="FileJson" @click="handleExportJson">JSON</BaseButton>
+          <BaseButton size="sm" :icon="FileCode2" @click="handleExport1CXml">Выгрузить в 1С</BaseButton>
+        </template>
 
-    <!-- Основная секция: Таблица заказа -->
-    <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-      <div class="p-5 border-b border-gray-200 bg-gray-50/50 flex items-center gap-3">
-        <ShoppingCart class="w-5 h-5 text-gray-500" />
-        <h2 class="text-lg font-semibold text-gray-900">Спецификация заказа</h2>
-      </div>
-      
-      <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="bg-gray-50 border-b border-gray-200 text-sm font-medium text-gray-600">
-              <th class="py-3 px-6">Наименование товара</th>
-              <th class="py-3 px-6 text-center w-24">Кол-во</th>
-              <th class="py-3 px-6 w-48">Победитель (Поставщик)</th>
-              <th class="py-3 px-6 text-right w-36">Цена за шт.</th>
-              <th class="py-3 px-6 text-right w-40">Сумма</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-gray-200">
-            <tr 
-              v-for="item in items" 
-              :key="item.id"
-              class="hover:bg-gray-50 transition-colors"
-            >
-              <!-- Наименование -->
-              <td class="py-4 px-6 text-sm font-medium text-gray-900">
-                {{ item.name }}
-              </td>
-              
-              <!-- Количество -->
-              <td class="py-4 px-6 text-center text-sm text-gray-600">
-                {{ item.quantity }} шт.
-              </td>
-              
-              <!-- Победитель тендера для данной позиции -->
-              <td class="py-4 px-6">
-                <span 
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border"
-                  :class="getSupplierBadgeClass(item.selectedSupplier)"
-                >
-                  <Check class="w-3 h-3" />
-                  {{ item.selectedSupplier }}
-                </span>
-              </td>
-              
-              <!-- Выделенная цена за штуку (победная цена) -->
-              <td class="py-4 px-6 text-right">
-                <div class="text-sm font-semibold text-emerald-600">
-                  {{ formatCurrency(item.unitPrice) }}
-                </div>
-              </td>
-              
-              <!-- Итоговая сумма по позиции -->
-              <td class="py-4 px-6 text-right text-sm font-medium text-gray-900">
-                {{ formatCurrency(item.totalPrice) }}
-              </td>
-            </tr>
-          </tbody>
-          <!-- Итоговая строка таблицы -->
-          <tfoot>
-            <tr class="bg-gray-50 border-t border-gray-200 font-semibold text-gray-900">
-              <td colspan="4" class="py-4 px-6 text-right">Общая сумма закупки:</td>
-              <td class="py-4 px-6 text-right text-lg text-indigo-600">
-                {{ formatCurrency(summary.totalCost) }}
-              </td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-    </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="text-left text-xs font-medium text-zinc-500 bg-zinc-50/60">
+                <th class="px-6 py-3 font-medium">Наименование</th>
+                <th class="px-6 py-3 font-medium text-right">Кол-во</th>
+                <th class="px-6 py-3 font-medium">Поставщик</th>
+                <th class="px-6 py-3 font-medium text-right">Цена</th>
+                <th class="px-6 py-3 font-medium text-right">Сумма</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-100">
+              <tr v-for="item in items" :key="item.id" class="hover:bg-zinc-50/70">
+                <td class="px-6 py-3.5 font-medium text-zinc-900">{{ item.name }}</td>
+                <td class="px-6 py-3.5 text-right font-mono tabular-nums text-zinc-600">{{ item.quantity }}</td>
+                <td class="px-6 py-3.5">
+                  <span class="px-2 py-0.5 rounded-full text-xs font-semibold" :class="supplierBadge(item.selectedSupplier)">
+                    {{ item.selectedSupplier }}
+                  </span>
+                </td>
+                <td class="px-6 py-3.5 text-right font-mono tabular-nums text-zinc-600">{{ formatCurrency(item.unitPrice) }}</td>
+                <td class="px-6 py-3.5 text-right font-mono tabular-nums font-medium text-zinc-900">{{ formatCurrency(item.totalPrice) }}</td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr class="border-t border-zinc-200">
+                <td colspan="4" class="px-6 py-4 text-right text-sm font-medium text-zinc-500">Итого к оплате</td>
+                <td class="px-6 py-4 text-right font-mono tabular-nums text-lg font-semibold text-zinc-900">
+                  {{ formatCurrency(summary.totalCost) }}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </BaseCard>
+    </template>
   </div>
 </template>

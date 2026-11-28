@@ -1,200 +1,203 @@
-<!-- src/views/LoginView.vue -->
+<!-- src/views/LoginView.vue
+     Страница входа и регистрации.
+     Слева — форма, справа — лаймовая панель с кратким описанием продукта.
+-->
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/store/authStore'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import { ArrowLeftRight, AlertCircle, Sparkles, Calculator, FileOutput } from '@lucide/vue'
 
-// ── Зависимости ───────────────────────────────────────────────────────────────
 const auth   = useAuthStore()
 const router = useRouter()
+const route  = useRoute()
 
 // ── Состояние формы ───────────────────────────────────────────────────────────
-const email    = ref('')
-const password = ref('')
+// isRegisterMode переключает форму между «Вход» и «Регистрация»
+const isRegisterMode = ref(false)
+const email          = ref('')
+const password       = ref('')
 
-// ── Отправка формы ────────────────────────────────────────────────────────────
+// ── Валидация полей (этап 1: во время редактирования) ─────────────────────────
+// touched — пользователь уже «потрогал» поле (ушёл с него). Ошибку показываем
+// только после этого, чтобы не ругаться на пустую форму сразу при открытии.
+const touched = ref({ email: false, password: false })
+
+// Простая проверка формата e-mail: «что-то@что-то.что-то»
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const MIN_PASSWORD_LENGTH = 6
+
+// Текст ошибки для каждого поля (null — ошибки нет)
+const emailError = computed(() => {
+  if (!email.value.trim()) return 'Введите электронную почту'
+  if (!EMAIL_REGEX.test(email.value.trim())) return 'Неверный формат почты, пример: name@company.ru'
+  return null
+})
+
+const passwordError = computed(() => {
+  if (!password.value) return 'Введите пароль'
+  // Требование к длине проверяем только при регистрации нового пользователя
+  if (isRegisterMode.value && password.value.length < MIN_PASSWORD_LENGTH) {
+    return `Пароль должен быть не короче ${MIN_PASSWORD_LENGTH} символов`
+  }
+  return null
+})
+
+const isFormValid = computed(() => !emailError.value && !passwordError.value)
+
+// ── Отправка формы на бэкенд (/auth/login или /auth/register) ─────────────────
+// Этап 2 валидации: перед отправкой помечаем все поля как «тронутые»,
+// чтобы показать все ошибки сразу, и не отправляем запрос, если форма невалидна.
 async function handleSubmit() {
+  touched.value = { email: true, password: true }
+  if (!isFormValid.value) return
+
   try {
-    await auth.login(email.value, password.value)
-    // После успешной авторизации переходим на дашборд
-    await router.push('/')
+    if (isRegisterMode.value) {
+      await auth.register(email.value.trim(), password.value)
+    } else {
+      await auth.login(email.value.trim(), password.value)
+    }
+    // После входа возвращаем пользователя туда, куда он шёл до логина
+    const redirectPath = (route.query.redirect as string) || '/'
+    await router.push(redirectPath)
   } catch {
-    // Ошибка уже записана в auth.error — отображаем её в шаблоне
+    // Текст ошибки уже записан в auth.error и показывается в шаблоне
   }
 }
 
-// ── Тестовые аккаунты (только для разработки) ────────────────────────────────
-const mockCredentials = [
-  { email: 'operator@tradesync.io', role: 'Operator' },
-  { email: 'manager@tradesync.io',  role: 'Manager'  },
-  { email: 'admin@tradesync.io',    role: 'Admin'    },
-]
-
-// Быстрое заполнение полей тестовыми данными
-function fillCredentials(cred: { email: string }) {
-  email.value    = cred.email
-  password.value = 'password'
+function toggleMode() {
+  isRegisterMode.value = !isRegisterMode.value
+  touched.value = { email: false, password: false }
+  auth.error = null
 }
+
+// ── Преимущества продукта для правой панели ───────────────────────────────────
+const features = [
+  { icon: Sparkles,   title: 'ML-сопоставление',  text: 'Нейросеть сама находит эталонную шину для каждой строки прайса.' },
+  { icon: Calculator, title: 'Оптимальный сплит', text: 'Алгоритм MILP распределяет заказ между поставщиками по минимальной цене.' },
+  { icon: FileOutput, title: 'Экспорт в 1С',      text: 'Готовая спецификация в CommerceML XML, Excel или JSON.' },
+]
 </script>
 
 <template>
-  <!-- Полноэкранный контейнер с градиентным фоном -->
-  <div class="min-h-screen bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 flex items-center justify-center p-4">
-
-    <!-- Фоновые декоративные элементы -->
-    <div class="absolute inset-0 overflow-hidden pointer-events-none">
-      <div class="absolute -top-40 -right-40 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl"></div>
-      <div class="absolute -bottom-40 -left-40 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl"></div>
-    </div>
-
-    <!-- Карточка формы входа -->
-    <div class="relative w-full max-w-md">
-
-      <!-- Логотип и заголовок -->
-      <div class="text-center mb-8">
-        <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600 shadow-lg shadow-blue-600/40 mb-4">
-          <!-- Иконка логотипа TradeSync -->
-          <svg class="w-8 h-8 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 7h18M3 12h18M3 17h18" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M7 3v18M17 3v18" opacity="0.5" />
-          </svg>
+  <div class="min-h-screen grid lg:grid-cols-2 bg-white">
+    <!-- ═════════════ ЛЕВАЯ ЧАСТЬ: ФОРМА ═════════════ -->
+    <div class="flex flex-col justify-center px-6 py-12 sm:px-16">
+      <div class="w-full max-w-sm mx-auto">
+        <!-- Логотип -->
+        <div class="flex items-center gap-3 mb-12">
+          <div class="flex items-center justify-center w-10 h-10 rounded-xl bg-brand-400">
+            <ArrowLeftRight class="w-5 h-5 text-zinc-950" :stroke-width="2.5" />
+          </div>
+          <span class="text-lg font-semibold tracking-tight text-zinc-900">TradeSync</span>
         </div>
-        <h1 class="text-2xl font-bold text-white tracking-tight">TradeSync</h1>
-        <p class="text-slate-400 text-sm mt-1">Система управления закупками B2B</p>
-      </div>
 
-      <!-- Форма входа -->
-      <div class="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-8 shadow-2xl">
-        <h2 class="text-lg font-semibold text-white mb-6">Войти в систему</h2>
+        <h1 class="text-3xl font-semibold tracking-tight text-zinc-900">
+          {{ isRegisterMode ? 'Создайте аккаунт' : 'С возвращением' }}
+        </h1>
+        <p class="mt-2 text-sm text-zinc-500">
+          {{ isRegisterMode ? 'Регистрация займёт меньше минуты.' : 'Войдите, чтобы продолжить работу с закупками.' }}
+        </p>
 
-        <form @submit.prevent="handleSubmit" class="space-y-5" novalidate>
-
-          <!-- Поле Email -->
+        <form class="mt-8 space-y-4" novalidate @submit.prevent="handleSubmit">
           <div>
-            <label for="email" class="block text-sm font-medium text-slate-300 mb-1.5">
-              Электронная почта
+            <label for="email" class="block mb-1.5 text-sm font-medium text-zinc-700">
+              Электронная почта <span class="text-rose-500" title="Обязательное поле">*</span>
             </label>
+            <!-- Если поле тронуто и есть ошибка — подсвечиваем его красной рамкой -->
             <input
               id="email"
               v-model="email"
               type="email"
               autocomplete="email"
-              required
-              placeholder="you@tradesync.io"
-              class="w-full px-4 py-2.5 rounded-lg bg-white/8 border border-white/15 text-white placeholder-slate-500
-                     focus:outline-none focus:ring-2 focus:ring-blue-500/70 focus:border-blue-500/50
-                     transition-all duration-200 text-sm"
+              placeholder="buyer@taires.com"
+              title="Рабочая почта, указанная при регистрации"
+              class="field"
+              :class="{ '!ring-2 !ring-rose-400 bg-rose-50/40': touched.email && emailError }"
               :disabled="auth.isLoading"
+              @blur="touched.email = true"
             />
+            <p v-if="touched.email && emailError" class="mt-1.5 text-xs text-rose-600">{{ emailError }}</p>
           </div>
 
-          <!-- Поле пароля -->
           <div>
-            <label for="password" class="block text-sm font-medium text-slate-300 mb-1.5">
-              Пароль
+            <label for="password" class="block mb-1.5 text-sm font-medium text-zinc-700">
+              Пароль <span class="text-rose-500" title="Обязательное поле">*</span>
             </label>
             <input
               id="password"
               v-model="password"
               type="password"
               autocomplete="current-password"
-              required
               placeholder="••••••••"
-              class="w-full px-4 py-2.5 rounded-lg bg-white/8 border border-white/15 text-white placeholder-slate-500
-                     focus:outline-none focus:ring-2 focus:ring-blue-500/70 focus:border-blue-500/50
-                     transition-all duration-200 text-sm"
+              :title="isRegisterMode ? `Минимум ${MIN_PASSWORD_LENGTH} символов` : 'Ваш пароль'"
+              class="field"
+              :class="{ '!ring-2 !ring-rose-400 bg-rose-50/40': touched.password && passwordError }"
               :disabled="auth.isLoading"
+              @blur="touched.password = true"
             />
+            <p v-if="touched.password && passwordError" class="mt-1.5 text-xs text-rose-600">{{ passwordError }}</p>
           </div>
 
-          <!-- Блок ошибки (отображается при неверных данных) -->
-          <Transition name="fade-slide">
-            <div
-              v-if="auth.error"
-              class="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-sm"
-              role="alert"
-            >
-              <svg class="w-4 h-4 mt-0.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-              </svg>
-              {{ auth.error }}
-            </div>
-          </Transition>
+          <!-- Сообщение об ошибке от сервера -->
+          <div
+            v-if="auth.error"
+            role="alert"
+            class="flex items-start gap-2 p-3 rounded-xl bg-rose-50 text-sm text-rose-700 ring-1 ring-rose-200"
+          >
+            <AlertCircle class="w-4 h-4 mt-0.5 shrink-0" />
+            {{ auth.error }}
+          </div>
 
-          <!-- Кнопка входа -->
-          <button
+          <BaseButton
             id="login-submit-btn"
             type="submit"
-            :disabled="auth.isLoading || !email || !password"
-            class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg
-                   bg-blue-600 hover:bg-blue-500 disabled:bg-blue-600/40 disabled:cursor-not-allowed
-                   text-white font-semibold text-sm tracking-wide
-                   shadow-lg shadow-blue-600/30 hover:shadow-blue-500/40
-                   transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-transparent"
+            class="w-full"
+            :loading="auth.isLoading"
           >
-            <!-- Индикатор загрузки -->
-            <svg v-if="auth.isLoading" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/>
-            </svg>
-            {{ auth.isLoading ? 'Вход...' : 'Войти' }}
-          </button>
+            {{ isRegisterMode ? 'Зарегистрироваться' : 'Войти' }}
+          </BaseButton>
         </form>
-      </div>
 
-      <!-- Тестовые аккаунты для разработчиков -->
-      <div class="mt-5 bg-white/4 border border-white/8 rounded-xl p-4">
-        <p class="text-xs font-semibold text-slate-500 uppercase tracking-widest mb-3">
-          Тестовые аккаунты (пароль: <code class="text-slate-400">password</code>)
-        </p>
-        <div class="space-y-1.5">
-          <button
-            v-for="cred in mockCredentials"
-            :key="cred.email"
-            type="button"
-            @click="fillCredentials(cred)"
-            class="w-full flex items-center justify-between px-3 py-2 rounded-lg
-                   bg-white/5 hover:bg-white/10 border border-white/8 hover:border-white/15
-                   transition-all duration-150 group cursor-pointer"
-          >
-            <span class="text-slate-300 text-xs font-mono">{{ cred.email }}</span>
-            <span
-              class="text-xs px-2 py-0.5 rounded-full font-medium"
-              :class="{
-                'bg-emerald-500/20 text-emerald-400': cred.role === 'Operator',
-                'bg-amber-500/20 text-amber-400':    cred.role === 'Manager',
-                'bg-purple-500/20 text-purple-400':  cred.role === 'Admin',
-              }"
-            >
-              {{ cred.role }}
-            </span>
+        <p class="mt-6 text-sm text-center text-zinc-500">
+          {{ isRegisterMode ? 'Уже есть аккаунт?' : 'Нет аккаунта?' }}
+          <button type="button" class="font-semibold text-brand-700 hover:underline cursor-pointer" @click="toggleMode">
+            {{ isRegisterMode ? 'Войти' : 'Зарегистрироваться' }}
           </button>
-        </div>
+        </p>
       </div>
+    </div>
 
+    <!-- ═════════════ ПРАВАЯ ЧАСТЬ: О ПРОДУКТЕ ═════════════ -->
+    <div class="hidden lg:flex p-4">
+      <div class="relative flex flex-col justify-between w-full p-12 rounded-3xl overflow-hidden bg-zinc-950">
+        <!-- Декоративное лаймовое свечение -->
+        <div class="absolute -top-32 -right-32 w-96 h-96 rounded-full bg-brand-400/30 blur-3xl pointer-events-none" />
+        <div class="absolute -bottom-40 -left-20 w-80 h-80 rounded-full bg-emerald-500/20 blur-3xl pointer-events-none" />
+
+        <div class="relative">
+          <span class="inline-flex px-3 py-1 rounded-full text-xs font-semibold bg-brand-400 text-zinc-950">
+            B2B закупки шин
+          </span>
+          <h2 class="mt-6 text-4xl font-semibold leading-tight tracking-tight text-white">
+            От прайс-листа<br />до заказа в 1С —<br /><span class="text-brand-400">за минуты.</span>
+          </h2>
+        </div>
+
+        <ul class="relative space-y-5">
+          <li v-for="f in features" :key="f.title" class="flex gap-4">
+            <div class="flex items-center justify-center w-10 h-10 shrink-0 rounded-xl bg-white/10">
+              <component :is="f.icon" class="w-5 h-5 text-brand-400" :stroke-width="1.9" />
+            </div>
+            <div>
+              <p class="text-sm font-semibold text-white">{{ f.title }}</p>
+              <p class="mt-0.5 text-sm text-zinc-400">{{ f.text }}</p>
+            </div>
+          </li>
+        </ul>
+      </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-/* Плавная анимация появления сообщения об ошибке */
-.fade-slide-enter-active,
-.fade-slide-leave-active {
-  transition: all 0.25s ease;
-}
-.fade-slide-enter-from,
-.fade-slide-leave-to {
-  opacity: 0;
-  transform: translateY(-6px);
-}
-
-/* Тонкий стеклянный фон для полей ввода */
-input[type='email'],
-input[type='password'] {
-  background-color: rgb(255 255 255 / 0.05);
-}
-input[type='email']:focus,
-input[type='password']:focus {
-  background-color: rgb(255 255 255 / 0.08);
-}
-</style>

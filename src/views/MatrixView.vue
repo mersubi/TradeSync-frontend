@@ -1,18 +1,25 @@
-<!-- src/views/MatrixView.vue -->
+<!-- src/views/MatrixView.vue
+     Шаг 3–4 процесса: сводная матрица цен поставщиков и расчёт сплита.
+     Строки — эталонные шины, колонки — поставщики. Лучшая цена в строке
+     подсвечивается. Ниже — SplitOptimizer (MILP) и экспорт в 1С.
+-->
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import {
-  Table as TableIcon,
-  Search,
-  Filter,
-  TrendingDown,
-  Building2,
-  Package,
-  Layers,
-  ArrowUpDown,
-} from '@lucide/vue'
+import { ref, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { procurementApi } from '@/api/procurement'
+import type { ProcurementSessionResponse, MatchedNomenclatureRow } from '@/api/procurement'
+import SplitOptimizer from '@/components/SplitOptimizer.vue'
+import BaseCard from '@/components/ui/BaseCard.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import ProcessStepper from '@/components/ui/ProcessStepper.vue'
+import EmptyState from '@/components/ui/EmptyState.vue'
+import { Search, SearchX, TrendingDown, RefreshCw, UploadCloud, Inbox, AlertCircle } from '@lucide/vue'
 
-// ── Типизация данных матрицы цен ──────────────────────────────────────────────
+const route  = useRoute()
+const router = useRouter()
+
+// ── Тип строки матрицы ────────────────────────────────────────────────────────
+// supplierPrices — словарь «название поставщика → цена» (null = нет предложения)
 export interface ProductMatrixItem {
   id: string
   name: string
@@ -21,319 +28,262 @@ export interface ProductMatrixItem {
   supplierPrices: Record<string, number | null>
 }
 
-// ── Список поставщиков для колонок ────────────────────────────────────────────
-const suppliers = ref<string[]>([
-  'ООО "Северсталь Дистрибуция"',
-  'ПАО "Мечел Торг"',
-  'АО "Трубная Промышленная Компания"',
-])
+// ── Состояние ─────────────────────────────────────────────────────────────────
+const sessions          = ref<ProcurementSessionResponse[]>([])
+const selectedSessionId = ref<number | null>(null)
+const isLoading         = ref(false)
+const errorMessage      = ref<string | null>(null)
+const supplierNames     = ref(new Map<number, string>())  // id поставщика → название
+const suppliers         = ref<string[]>([])
+const products          = ref<ProductMatrixItem[]>([])
 
-// ── Моковые данные товаров и цен ──────────────────────────────────────────────
-const products = ref<ProductMatrixItem[]>([
-  {
-    id: 'PRD-001',
-    name: 'Труба бесшовная 57х3.5 мм ст.20',
-    sku: 'TRB-57-35-ST20',
-    category: 'Трубный прокат',
-    supplierPrices: {
-      'ООО "Северсталь Дистрибуция"': 64500,
-      'ПАО "Мечел Торг"': 63200,
-      'АО "Трубная Промышленная Компания"': 65100,
-    },
-  },
-  {
-    id: 'PRD-002',
-    name: 'Арматура рифленая А500С d=12 мм',
-    sku: 'ARM-A500C-12',
-    category: 'Сортовой прокат',
-    supplierPrices: {
-      'ООО "Северсталь Дистрибуция"': 48900,
-      'ПАО "Мечел Торг"': 49400,
-      'АО "Трубная Промышленная Компания"': 48100,
-    },
-  },
-  {
-    id: 'PRD-003',
-    name: 'Лист горячекатаный 4.0х1500х6000 ст3сп',
-    sku: 'LST-GK-4-1500',
-    category: 'Листовой прокат',
-    supplierPrices: {
-      'ООО "Северсталь Дистрибуция"': 56300,
-      'ПАО "Мечел Торг"': 55800,
-      'АО "Трубная Промышленная Компания"': 57200,
-    },
-  },
-  {
-    id: 'PRD-004',
-    name: 'Балка двутавровая 20Б1 ст3пс',
-    sku: 'BLK-20B1-ST3',
-    category: 'Фасонный прокат',
-    supplierPrices: {
-      'ООО "Северсталь Дистрибуция"': 72000,
-      'ПАО "Мечел Торг"': 73100,
-      'АО "Трубная Промышленная Компания"': 71500,
-    },
-  },
-  {
-    id: 'PRD-005',
-    name: 'Уголок равнополочный 50х50х5 мм',
-    sku: 'UGL-50-50-5',
-    category: 'Фасонный прокат',
-    supplierPrices: {
-      'ООО "Северсталь Дистрибуция"': 51200,
-      'ПАО "Мечел Торг"': 50800,
-      'АО "Трубная Промышленная Компания"': null, // Нет в наличии у поставщика
-    },
-  },
-  {
-    id: 'PRD-006',
-    name: 'Швеллер 16П горячекатаный',
-    sku: 'SHV-16P-GK',
-    category: 'Фасонный прокат',
-    supplierPrices: {
-      'ООО "Северсталь Дистрибуция"': 68400,
-      'ПАО "Мечел Торг"': 67900,
-      'АО "Трубная Промышленная Компания"': 69200,
-    },
-  },
-  {
-    id: 'PRD-007',
-    name: 'Труба профильная 40х40х2 мм',
-    sku: 'TRB-PRF-40-40-2',
-    category: 'Трубный прокат',
-    supplierPrices: {
-      'ООО "Северсталь Дистрибуция"': 59800,
-      'ПАО "Мечел Торг"': 58500,
-      'АО "Трубная Промышленная Компания"': 58100,
-    },
-  },
-])
+// ── Построение матрицы по позициям сессии с сервера ───────────────────────────
+// Группируем предложения по эталонной шине; если у одного поставщика
+// несколько цен на одну шину — оставляем минимальную.
+async function loadMatrixForSession(sessionId: number | null) {
+  if (!sessionId) {
+    suppliers.value = []
+    products.value  = []
+    return
+  }
 
-// ── Фильтры и поиск ───────────────────────────────────────────────────────────
-const searchQuery = ref('')
-const selectedCategory = ref('')
-const selectedSupplier = ref('')
+  isLoading.value = true
+  errorMessage.value = null
+  try {
+    const [detail, matchedTable] = await Promise.all([
+      procurementApi.getSessionDetails(sessionId),
+      procurementApi.getMatchedTable(sessionId).catch(() => [] as MatchedNomenclatureRow[]),
+    ])
 
-// Список уникальных категорий для выпадающего списка
-const categories = computed(() => {
-  const set = new Set(products.value.map((p) => p.category))
-  return Array.from(set)
+    const offers = detail.raw_offer_items ?? []
+    if (offers.length === 0) {
+      suppliers.value = []
+      products.value  = []
+      return
+    }
+
+    // Словарь ID эталонной шины -> название из matched-table
+    const enterpriseNames = new Map<number, string>()
+    for (const mr of matchedTable) {
+      if (mr.enterprise_id && mr.enterprise_name) {
+        enterpriseNames.set(mr.enterprise_id, mr.enterprise_name)
+      }
+    }
+
+    const supSet     = new Set<string>()
+    const productMap = new Map<string, ProductMatrixItem>()
+
+    for (const offer of offers) {
+      const supName =
+        (offer.supplier_id && supplierNames.value.get(offer.supplier_id)) ||
+        (offer.supplier_id ? `Поставщик #${offer.supplier_id}` : 'Прайс сессии')
+      supSet.add(supName)
+
+      // Название эталонной шины: из matched_tire, matched-table, первого кандидата или исходного имени
+      const candSku = offer.candidates?.find((c) => (c.tire_id ?? c.id) === offer.matched_tire_id)?.sku
+      const displayName =
+        offer.matched_tire?.sku ||
+        (offer.matched_tire_id ? enterpriseNames.get(offer.matched_tire_id) : undefined) ||
+        candSku ||
+        offer.raw_name
+
+      const key = offer.matched_tire_id ? `tire-${offer.matched_tire_id}` : `raw-${offer.raw_name}`
+      const row = productMap.get(key) ?? {
+        id: key,
+        name: displayName,
+        sku: offer.supplier_article || (offer.matched_tire_id ? `TIRE-${offer.matched_tire_id}` : `ITEM-${offer.id}`),
+        category: offer.matched_tire_id ? 'Сопоставлено' : 'Не сопоставлено',
+        supplierPrices: {},
+      }
+
+      const prev = row.supplierPrices[supName]
+      if (prev == null || offer.price < prev) row.supplierPrices[supName] = offer.price
+      productMap.set(key, row)
+    }
+
+    suppliers.value = Array.from(supSet)
+    products.value  = Array.from(productMap.values())
+  } catch (err: any) {
+    suppliers.value = []
+    products.value  = []
+    errorMessage.value = err?.response?.data?.detail || 'Не удалось загрузить матрицу цен с сервера'
+  } finally {
+    isLoading.value = false
+  }
+}
+
+// ── Инициализация ─────────────────────────────────────────────────────────────
+onMounted(async () => {
+  isLoading.value = true
+  try {
+    const [sessList, supList] = await Promise.all([
+      procurementApi.listSessions(0, 50),
+      procurementApi.listSuppliers(),
+    ])
+    sessions.value = sessList
+    supplierNames.value = new Map(supList.map((s) => [s.id, s.name]))
+
+    // Сессия из ссылки (?session_id=5) или первая в списке
+    const fromQuery = Number(route.query.session_id)
+    selectedSessionId.value = sessList.find((s) => s.id === fromQuery)?.id ?? sessList[0]?.id ?? null
+    await loadMatrixForSession(selectedSessionId.value)
+  } catch (err: any) {
+    errorMessage.value = err?.response?.data?.detail || 'Не удалось подключиться к серверу'
+  } finally {
+    isLoading.value = false
+  }
 })
 
-// ── Поиск минимальной цены для конкретного товара ────────────────────────────
-function getLowestPrice(supplierPrices: Record<string, number | null>): number | null {
-  const validPrices = Object.values(supplierPrices).filter(
-    (price): price is number => price !== null && price > 0,
-  )
-  if (validPrices.length === 0) return null
-  return Math.min(...validPrices)
-}
+// ── Поиск и фильтры ───────────────────────────────────────────────────────────
+const searchQuery      = ref('')
+const selectedCategory = ref('')
 
-// ── Форматирование цены (валюта / пробелы тысяч) ──────────────────────────────
-function formatCurrency(value: number | null): string {
-  if (value === null || value === undefined) return '—'
-  return new Intl.NumberFormat('ru-RU', {
-    style: 'currency',
-    currency: 'RUB',
-    maximumFractionDigits: 0,
-  }).format(value)
-}
+const categories = computed(() => Array.from(new Set(products.value.map((p) => p.category))))
 
-// ── Вычисляемый отфильтрованный список продуктов ──────────────────────────────
+// Отфильтрованные строки: computed пересчитывается при вводе в поиск
 const filteredProducts = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
   return products.value.filter((item) => {
-    // Фильтр по поисковому запросу (название или SKU)
-    const matchesSearch =
-      searchQuery.value.trim() === '' ||
-      item.name.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
-      item.sku.toLowerCase().includes(searchQuery.value.toLowerCase())
-
-    // Фильтр по категории
-    const matchesCategory =
-      selectedCategory.value === '' || item.category === selectedCategory.value
-
-    // Фильтр по поставщику (наличие цены у выбранного поставщика)
-    const matchesSupplier =
-      selectedSupplier.value === '' ||
-      (item.supplierPrices[selectedSupplier.value] !== null &&
-        item.supplierPrices[selectedSupplier.value] !== undefined)
-
-    return matchesSearch && matchesCategory && matchesSupplier
+    const matchesSearch   = !q || item.name.toLowerCase().includes(q) || item.sku.toLowerCase().includes(q)
+    const matchesCategory = !selectedCategory.value || item.category === selectedCategory.value
+    return matchesSearch && matchesCategory
   })
 })
+
+// Минимальная цена в строке — чтобы подсветить лучшее предложение
+function getLowestPrice(prices: Record<string, number | null>): number | null {
+  const valid = Object.values(prices).filter((p): p is number => p != null && p > 0)
+  return valid.length ? Math.min(...valid) : null
+}
+
+// Формат цены: 12000 → «12 000 ₽»
+function formatCurrency(value: number | null | undefined): string {
+  if (value == null) return '—'
+  return new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(value)
+}
 </script>
 
 <template>
-  <div class="max-w-7xl mx-auto space-y-6">
-    <!-- ── Заголовок страницы ───────────────────────────────────────────────── -->
-    <div class="border-b border-white/8 pb-6">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-purple-500/15 flex items-center justify-center">
-          <TableIcon class="w-5 h-5 text-purple-400" :stroke-width="1.75" />
-        </div>
+  <div class="space-y-8">
+    <!-- ── Заголовок ───────────────────────────────────────────────────────── -->
+    <div class="space-y-5">
+      <ProcessStepper :current="3" />
+      <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 class="text-2xl font-bold text-white tracking-tight">Матрица цен</h1>
-          <p class="text-slate-400 text-sm mt-0.5">
-            Сводная таблица цен от всех поставщиков с автоматическим определением лучшего предложения
+          <h1 class="text-3xl font-semibold tracking-tight text-zinc-900">Матрица цен и сплит</h1>
+          <p class="mt-1 text-sm text-zinc-500">
+            Сравните предложения поставщиков и рассчитайте самое выгодное распределение заказа.
           </p>
         </div>
-      </div>
-    </div>
 
-    <!-- ── Панель фильтров и поиска ─────────────────────────────────────────── -->
-    <div class="bg-slate-900/60 border border-white/8 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4 shadow-lg">
-      <!-- Поле поиска -->
-      <div class="relative w-full md:w-80">
-        <Search
-          class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-          :stroke-width="2"
-        />
-        <input
-          v-model="searchQuery"
-          type="text"
-          placeholder="Поиск по названию или SKU..."
-          class="w-full pl-10 pr-4 py-2 bg-white/5 border border-white/10 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all"
-        />
-      </div>
-
-      <!-- Селекты фильтрации -->
-      <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full md:w-auto">
-        <!-- Фильтр по категории -->
-        <div class="relative w-full sm:w-56">
+        <!-- Выбор сессии -->
+        <div v-if="sessions.length > 0" class="flex items-center gap-2">
           <select
-            v-model="selectedCategory"
-            class="w-full appearance-none bg-slate-800 border border-white/10 rounded-xl px-4 py-2 pr-10 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all cursor-pointer"
+            v-model="selectedSessionId"
+            class="field w-72"
+            @change="loadMatrixForSession(selectedSessionId)"
           >
-            <option value="">Все категории</option>
-            <option v-for="category in categories" :key="category" :value="category">
-              {{ category }}
-            </option>
+            <option v-for="s in sessions" :key="s.id" :value="s.id">#{{ s.id }} · {{ s.title }}</option>
           </select>
-          <Layers class="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-        </div>
-
-        <!-- Фильтр по поставщику -->
-        <div class="relative w-full sm:w-64">
-          <select
-            v-model="selectedSupplier"
-            class="w-full appearance-none bg-slate-800 border border-white/10 rounded-xl px-4 py-2 pr-10 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all cursor-pointer"
-          >
-            <option value="">Все поставщики</option>
-            <option v-for="supplier in suppliers" :key="supplier" :value="supplier">
-              {{ supplier }}
-            </option>
-          </select>
-          <Building2 class="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <BaseButton
+            v-if="selectedSessionId"
+            variant="secondary"
+            :icon="RefreshCw"
+            :loading="isLoading"
+            title="Обновить матрицу"
+            @click="loadMatrixForSession(selectedSessionId)"
+          />
         </div>
       </div>
     </div>
 
-    <!-- ── Сводная таблица матрицы цен ──────────────────────────────────────── -->
-    <div class="bg-slate-900/60 border border-white/8 rounded-2xl overflow-hidden shadow-xl">
-      <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse min-w-[900px]">
-          <thead>
-            <tr class="border-b border-white/8 bg-slate-900/90 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              <!-- Фиксированная колонка: Товар и SKU -->
-              <th
-                scope="col"
-                class="py-4 px-6 sticky left-0 z-20 bg-slate-900 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.5)] border-r border-white/5 min-w-[280px]"
-              >
-                Товар / SKU
-              </th>
-              <th scope="col" class="py-4 px-6 min-w-[150px]">Категория</th>
+    <p
+      v-if="errorMessage"
+      class="flex items-center gap-2 p-3 rounded-xl bg-rose-50 text-sm text-rose-700 ring-1 ring-rose-200"
+    >
+      <AlertCircle class="w-4 h-4" /> {{ errorMessage }}
+    </p>
 
-              <!-- Динамические колонки поставщиков -->
-              <th
-                v-for="supplier in suppliers"
-                :key="supplier"
-                scope="col"
-                class="py-4 px-6 text-right min-w-[180px]"
-              >
-                <div class="flex items-center justify-end gap-1.5">
-                  <span class="truncate" :title="supplier">{{ supplier }}</span>
-                </div>
-              </th>
-            </tr>
-          </thead>
+    <!-- Если в системе ещё нет ни одной закупочной сессии -->
+    <BaseCard v-if="!isLoading && sessions.length === 0">
+      <EmptyState
+        :icon="Inbox"
+        title="Закупочных сессий пока нет"
+        hint="Загрузите прайс-листы поставщиков, чтобы построить сводную матрицу цен и рассчитать оптимальный сплит."
+      >
+        <BaseButton :icon="UploadCloud" @click="router.push('/upload')">Загрузить прайс-лист</BaseButton>
+      </EmptyState>
+    </BaseCard>
 
-          <tbody class="divide-y divide-white/5 text-sm">
-            <tr
-              v-for="product in filteredProducts"
-              :key="product.id"
-              class="hover:bg-white/[0.02] transition-colors group"
-            >
-              <!-- Фиксированная первая колонка -->
-              <td
-                class="py-4 px-6 sticky left-0 z-10 bg-slate-900 group-hover:bg-slate-850 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.5)] border-r border-white/5"
-              >
-                <div class="min-w-0">
-                  <p class="font-medium text-white group-hover:text-purple-300 transition-colors">
-                    {{ product.name }}
-                  </p>
-                  <p class="text-xs font-mono text-slate-500 mt-0.5">
-                    {{ product.sku }}
-                  </p>
-                </div>
-              </td>
+    <template v-else>
+      <!-- ── Матрица цен ───────────────────────────────────────────────────── -->
+      <BaseCard
+        title="Сводная матрица"
+        :subtitle="`${filteredProducts.length} позиций · ${suppliers.length} поставщиков`"
+        :padded="false"
+      >
+        <template v-if="products.length > 0" #actions>
+          <div class="relative">
+            <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400 pointer-events-none" />
+            <input v-model="searchQuery" type="text" placeholder="Поиск по названию или SKU" class="field w-64 pl-9" />
+          </div>
+          <select v-model="selectedCategory" class="field w-44">
+            <option value="">Все статусы</option>
+            <option v-for="c in categories" :key="c" :value="c">{{ c }}</option>
+          </select>
+        </template>
 
-              <!-- Категория -->
-              <td class="py-4 px-6 text-slate-400 whitespace-nowrap text-xs">
-                <span class="px-2.5 py-1 rounded-md bg-white/5 border border-white/5">
-                  {{ product.category }}
-                </span>
-              </td>
+        <EmptyState
+          v-if="!isLoading && filteredProducts.length === 0"
+          :icon="SearchX"
+          :title="products.length === 0 ? 'В выбранной сессии нет позиций' : 'Ничего не найдено'"
+          :hint="products.length === 0 ? 'Выберите другую сессию или загрузите прайс-лист.' : 'Попробуйте изменить запрос или сбросить фильтр.'"
+        />
 
-              <!-- Цены поставщиков -->
-              <td
-                v-for="supplier in suppliers"
-                :key="supplier"
-                class="py-4 px-6 text-right whitespace-nowrap"
-              >
-                <template v-if="product.supplierPrices[supplier] !== null && product.supplierPrices[supplier] !== undefined">
-                  <div class="flex items-center justify-end gap-1.5">
-                    <!-- Бейдж лучшей (минимальной) цены -->
-                    <span
-                      v-if="product.supplierPrices[supplier] === getLowestPrice(product.supplierPrices)"
-                      class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shadow-sm"
-                      title="Лучшая цена"
-                    >
-                      <TrendingDown class="w-3 h-3" :stroke-width="2.5" />
-                      <span>{{ formatCurrency(product.supplierPrices[supplier]) }}</span>
-                    </span>
+        <div v-else class="overflow-x-auto">
+          <table class="w-full text-sm min-w-[720px]" :class="{ 'opacity-50': isLoading }">
+            <thead>
+              <tr class="text-left text-xs font-medium text-zinc-500 bg-zinc-50/60">
+                <!-- Первая колонка «прилипает» к левому краю при горизонтальной прокрутке -->
+                <th class="sticky left-0 z-10 px-6 py-3 font-medium bg-zinc-50 min-w-72">Шина</th>
+                <th class="px-6 py-3 font-medium">Статус</th>
+                <th v-for="sup in suppliers" :key="sup" class="px-6 py-3 font-medium text-right min-w-40">{{ sup }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-100">
+              <tr v-for="product in filteredProducts" :key="product.id" class="group hover:bg-zinc-50/70">
+                <td class="sticky left-0 z-10 px-6 py-4 bg-white group-hover:bg-zinc-50">
+                  <p class="font-medium text-zinc-900">{{ product.name }}</p>
+                  <p class="mt-0.5 text-xs font-mono text-zinc-400">{{ product.sku }}</p>
+                </td>
+                <td class="px-6 py-4">
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-100 text-xs text-zinc-600">{{ product.category }}</span>
+                </td>
+                <td v-for="sup in suppliers" :key="sup" class="px-6 py-4 text-right whitespace-nowrap">
+                  <!-- Лучшая цена — лаймовый бейдж со стрелкой вниз -->
+                  <span
+                    v-if="product.supplierPrices[sup] != null && product.supplierPrices[sup] === getLowestPrice(product.supplierPrices)"
+                    class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-brand-100 font-mono font-semibold text-brand-800"
+                    title="Лучшая цена"
+                  >
+                    <TrendingDown class="w-3.5 h-3.5" :stroke-width="2.5" />
+                    {{ formatCurrency(product.supplierPrices[sup]) }}
+                  </span>
+                  <span v-else class="font-mono tabular-nums text-zinc-600">
+                    {{ formatCurrency(product.supplierPrices[sup]) }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </BaseCard>
 
-                    <!-- Стандартное отображение обычной цены -->
-                    <span
-                      v-else
-                      class="text-slate-300 font-mono text-xs"
-                    >
-                      {{ formatCurrency(product.supplierPrices[supplier]) }}
-                    </span>
-                  </div>
-                </template>
-
-                <!-- Если цена отсутствует -->
-                <span v-else class="text-slate-600 font-mono text-xs">
-                  —
-                </span>
-              </td>
-            </tr>
-
-            <!-- Если ничего не найдено по фильтрам -->
-            <tr v-if="filteredProducts.length === 0">
-              <td :colspan="2 + suppliers.length" class="py-12 px-6 text-center text-slate-400">
-                <div class="flex flex-col items-center justify-center space-y-2">
-                  <Filter class="w-8 h-8 text-slate-600 mb-1" :stroke-width="1.5" />
-                  <p class="text-base font-semibold text-white">Товары не найдены</p>
-                  <p class="text-xs text-slate-500 max-w-sm">
-                    Попробуйте изменить параметры поиска или сбросить фильтры по категориям и поставщикам.
-                  </p>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+      <!-- ── Оптимизатор сплита и экспорт ──────────────────────────────────── -->
+      <SplitOptimizer
+        :session-id="selectedSessionId"
+        @approved="procurementApi.listSessions(0, 50).then((list) => (sessions = list)).catch(() => {})"
+      />
+    </template>
   </div>
 </template>

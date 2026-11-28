@@ -1,93 +1,107 @@
 // src/composables/useWebSocket.ts
+// ─────────────────────────────────────────────────────────────────────────────
+// Композабл для отслеживания прогресса ML-обработки по WebSocket.
+// Подключается к эндпоинту сервера: WS /api/v1/ws/procurement/{session_id}?token=<JWT>
+// ─────────────────────────────────────────────────────────────────────────────
 import { ref, onUnmounted } from 'vue'
 
-export function useWebSocket(url: string = 'ws://localhost:8000/api/v1/ws/progress') {
-  // Реактивные переменные для отслеживания состояния
-  const progress = ref(0)
-  const status = ref<'idle' | 'processing' | 'completed' | 'error'>('idle')
-  
+export type ProgressStatus = 'idle' | 'processing' | 'completed' | 'error'
+
+export function useWebSocket() {
+  // Реактивные переменные для отслеживания состояния обработки на бэкенде
+  const progress     = ref(0)
+  const status       = ref<ProgressStatus>('idle')
+  const message      = ref<string>('')
+  const matchedItems = ref<number>(0)
+  const totalItems   = ref<number>(0)
+
   let ws: WebSocket | null = null
-  let mockInterval: ReturnType<typeof setInterval> | null = null
 
-  // Функция для подключения к реальному WebSocket (задел на будущее)
-  const connect = () => {
+  /**
+   * Подключение к WebSocket бэкенда:
+   * WS /api/v1/ws/procurement/{session_id}?token=<JWT>
+   */
+  const connect = (sessionId: number, token?: string | null) => {
+    disconnect()
+
+    const jwtToken = token || localStorage.getItem('ts_token') || ''
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const apiBase = (import.meta.env.VITE_API_URL || '').trim()
+    const envWsBase = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '')
+    const wsBase = apiBase && envWsBase ? envWsBase : `${protocol}//${window.location.host}`
+    const wsUrl = `${wsBase}/api/v1/ws/procurement/${sessionId}?token=${encodeURIComponent(jwtToken)}`
+
     try {
-      ws = new WebSocket(url)
-
-      ws.onopen = () => {
-        // Подключение успешно установлено
-        console.log('WebSocket подключен:', url)
-      }
+      progress.value = 0
+      status.value = 'processing'
+      message.value = ''
+      ws = new WebSocket(wsUrl)
 
       ws.onmessage = (event) => {
         try {
-          // Парсим входящие сообщения, ожидаем формат { "progress": 45, "status": "processing" }
           const data = JSON.parse(event.data)
-          
-          if (data.progress !== undefined) {
-            progress.value = data.progress
+
+          if (data.error) {
+            status.value = 'error'
+            message.value = data.error
+            return
           }
-          if (data.status !== undefined) {
-            status.value = data.status
+
+          // Бэкенд отправляет progress_percent (0..100) или progress
+          if (data.progress_percent !== undefined) {
+            progress.value = Math.round(Number(data.progress_percent))
+          } else if (data.progress !== undefined) {
+            progress.value = Math.round(Number(data.progress))
+          }
+
+          if (data.matched_items !== undefined) {
+            matchedItems.value = Number(data.matched_items)
+          }
+          if (data.total_items !== undefined) {
+            totalItems.value = Number(data.total_items)
+          }
+          if (data.message) {
+            message.value = data.message
+          }
+
+          // Преобразование статусов бэкенда (PENDING, PROCESSING, COMPLETED, APPROVED, FAILED)
+          const rawStatus = String(data.status || '').toUpperCase()
+          if (rawStatus === 'COMPLETED' || rawStatus === 'APPROVED') {
+            progress.value = 100
+            status.value = 'completed'
+          } else if (rawStatus === 'FAILED' || rawStatus === 'ERROR') {
+            status.value = 'error'
+          } else if (rawStatus === 'PROCESSING' || rawStatus === 'PENDING') {
+            status.value = 'processing'
           }
         } catch (e) {
           console.error('Ошибка парсинга сообщения от WebSocket:', e)
         }
       }
 
-      ws.onerror = (error) => {
+      ws.onerror = () => {
         status.value = 'error'
-        console.error('Ошибка WebSocket соединения:', error)
+        message.value = 'Ошибка WebSocket-соединения с сервером'
       }
 
       ws.onclose = () => {
-        // Соединение закрыто
-        console.log('WebSocket соединение закрыто')
+        ws = null
       }
     } catch (e) {
       status.value = 'error'
+      message.value = 'Не удалось установить WebSocket-соединение'
       console.error('Не удалось инициализировать WebSocket:', e)
     }
   }
 
-  // Функция для очистки ресурсов и закрытия соединения
+  // Закрытие соединения и очистка ресурсов
   const disconnect = () => {
     if (ws) {
       ws.close()
       ws = null
     }
-    if (mockInterval) {
-      clearInterval(mockInterval)
-      mockInterval = null
-    }
   }
 
-  // Мок-функция для UI тестирования
-  const startMockProgress = () => {
-    // Сбрасываем начальное состояние
-    status.value = 'processing'
-    progress.value = 0
-    
-    // Очищаем предыдущий интервал, если он есть
-    if (mockInterval) {
-      clearInterval(mockInterval)
-    }
-    
-    // Имитируем получение данных от сервера
-    mockInterval = setInterval(() => {
-      // Увеличиваем прогресс на случайное значение от 10 до 20
-      progress.value += Math.floor(Math.random() * 10) + 10
-      
-      if (progress.value >= 100) {
-        progress.value = 100
-        status.value = 'completed'
-        clearInterval(mockInterval!)
-        mockInterval = null
-      }
-    }, 500)
-  }
-
-  // Очистка при уничтожении компонента
   onUnmounted(() => {
     disconnect()
   })
@@ -95,9 +109,10 @@ export function useWebSocket(url: string = 'ws://localhost:8000/api/v1/ws/progre
   return {
     progress,
     status,
+    message,
+    matchedItems,
+    totalItems,
     connect,
     disconnect,
-    startMockProgress
   }
 }
-

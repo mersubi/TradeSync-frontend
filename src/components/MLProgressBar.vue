@@ -1,93 +1,107 @@
-<!-- src/components/MLProgressBar.vue -->
+<!-- src/components/MLProgressBar.vue
+     Живой индикатор ML-сопоставления. Получает прогресс с сервера
+     по WebSocket (через композабл useWebSocket) и отображает его полосой.
+-->
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch, onMounted } from 'vue'
 import { useWebSocket } from '@/composables/useWebSocket'
-import { Loader2, CheckCircle, AlertCircle } from '@lucide/vue'
+import { Loader2, CheckCircle2, AlertCircle, Cpu, RefreshCw } from '@lucide/vue'
 
-const { progress, status, startMockProgress } = useWebSocket()
+// ── Props / Emits ─────────────────────────────────────────────────────────────
+const props = defineProps<{
+  sessionId: number
+  autoConnect?: boolean
+}>()
 
-// Вычисляемое свойство для определения цвета полосы прогресса в зависимости от статуса
-const barColorClass = computed(() => {
+const emit = defineEmits<{
+  (e: 'completed', sessionId: number): void
+}>()
+
+// Композабл возвращает реактивные переменные: при каждом сообщении
+// от сервера они обновляются, и шаблон перерисовывается сам.
+const { progress, status, message, matchedItems, totalItems, connect } = useWebSocket()
+
+// ── Подключение к WebSocket ───────────────────────────────────────────────────
+onMounted(() => {
+  if (props.autoConnect !== false) connect(props.sessionId)
+})
+
+// Если родитель передал новую сессию — переподключаемся
+watch(() => props.sessionId, (newId) => {
+  if (newId) connect(newId)
+})
+
+// Сообщаем родителю, когда обработка завершилась
+watch(status, (newStatus) => {
+  if (newStatus === 'completed') emit('completed', props.sessionId)
+})
+
+// ── Цвет полосы по статусу ────────────────────────────────────────────────────
+const barClass = computed(() => {
   switch (status.value) {
-    case 'error':
-      return 'bg-red-500'
-    case 'completed':
-      return 'bg-emerald-500'
-    case 'processing':
-      return 'bg-blue-500'
-    default:
-      return 'bg-gray-300'
+    case 'error':     return 'bg-rose-500'
+    case 'completed': return 'bg-brand-500'
+    default:          return 'bg-gradient-to-r from-brand-400 to-emerald-500'
   }
 })
 
-// Вычисляемое свойство для текстового описания текущего статуса
+// ── Подпись текущего этапа ────────────────────────────────────────────────────
 const statusText = computed(() => {
+  if (message.value) return message.value
   switch (status.value) {
-    case 'processing':
-      return 'Обработка данных ML...'
-    case 'completed':
-      return 'Обработка успешно завершена'
-    case 'error':
-      return 'Ошибка при обработке'
-    default:
-      return 'Ожидание запуска...'
+    case 'processing': return 'Нейросеть сопоставляет позиции с каталогом…'
+    case 'completed':  return 'Сопоставление завершено'
+    case 'error':      return 'Ошибка при обработке'
+    default:           return 'Ожидание запуска'
   }
 })
 </script>
 
 <template>
-  <div class="w-full max-w-xl mx-auto p-6 bg-white rounded-xl shadow-sm border border-gray-100">
-    <!-- Блок заголовка: иконка статуса, текст и проценты -->
-    <div class="flex items-center justify-between mb-4">
-      <div class="flex items-center gap-3">
-        <!-- Показываем крутилку при обработке -->
-        <Loader2 
-          v-if="status === 'processing'" 
-          class="w-5 h-5 text-blue-500 animate-spin" 
-        />
-        <!-- Галочка при успешном завершении -->
-        <CheckCircle 
-          v-else-if="status === 'completed'" 
-          class="w-5 h-5 text-emerald-500" 
-        />
-        <!-- Значок ошибки при сбое -->
-        <AlertCircle 
-          v-else-if="status === 'error'" 
-          class="w-5 h-5 text-red-500" 
-        />
-        <!-- Серый круглый контур для состояния ожидания -->
-        <div 
-          v-else 
-          class="w-5 h-5 rounded-full border-2 border-gray-300"
-        ></div>
-        
-        <span class="font-medium text-gray-700">{{ statusText }}</span>
+  <div class="p-5 bg-white rounded-2xl ring-1 ring-zinc-200/70 shadow-soft">
+    <div class="flex items-center justify-between gap-4 mb-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <!-- Иконка статуса -->
+        <div class="flex items-center justify-center w-10 h-10 shrink-0 rounded-xl bg-zinc-100">
+          <Loader2      v-if="status === 'processing'"     class="w-5 h-5 text-brand-600 animate-spin" />
+          <CheckCircle2 v-else-if="status === 'completed'" class="w-5 h-5 text-brand-600" />
+          <AlertCircle  v-else-if="status === 'error'"     class="w-5 h-5 text-rose-500" />
+          <Cpu          v-else                             class="w-5 h-5 text-zinc-400" />
+        </div>
+        <div class="min-w-0">
+          <p class="text-sm font-semibold text-zinc-900 truncate">{{ statusText }}</p>
+          <p v-if="totalItems > 0" class="text-xs text-zinc-500">
+            Сопоставлено <span class="font-mono">{{ matchedItems }}</span> из
+            <span class="font-mono">{{ totalItems }}</span>
+          </p>
+        </div>
       </div>
-      
-      <!-- Текст с текущим процентом прогресса -->
-      <span class="text-sm font-semibold text-gray-500">{{ progress }}%</span>
+      <span class="text-2xl font-semibold font-mono tabular-nums text-zinc-900">{{ progress }}%</span>
     </div>
 
-    <!-- Контейнер для прогресс-бара -->
-    <div class="h-3 w-full bg-gray-100 rounded-full overflow-hidden mb-6">
-      <!-- Заполняющаяся часть бара с плавной анимацией ширины и цвета -->
-      <div 
+    <!-- Полоса прогресса: ширина задаётся напрямую из процента -->
+    <div class="h-2 w-full overflow-hidden rounded-full bg-zinc-100">
+      <div
         class="h-full rounded-full transition-all duration-500 ease-out"
-        :class="barColorClass"
+        :class="barClass"
         :style="{ width: `${progress}%` }"
-      ></div>
+      />
     </div>
 
-    <!-- Кнопка-заглушка для ручного запуска тестирования UI -->
-    <div class="flex justify-end">
-      <button 
-        @click="startMockProgress"
-        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+    <div class="flex items-center justify-between gap-2 mt-4">
+      <span class="text-xs font-mono text-zinc-400">
+        WebSocket · сессия #{{ sessionId }}
+      </span>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-zinc-900
+               disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         :disabled="status === 'processing'"
+        @click="connect(sessionId)"
       >
-        Тест прогресса
+        <RefreshCw class="w-3.5 h-3.5" />
+        Переподключить
       </button>
     </div>
   </div>
 </template>
-

@@ -4,92 +4,91 @@ import type { RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/store/authStore'
 import type { UserRole } from '@/store/authStore'
 
-// ── Route meta type augmentation ─────────────────────────────────────────────
+// ── Расширение типов RouteMeta ───────────────────────────────────────────────
 declare module 'vue-router' {
   interface RouteMeta {
-    /** If true, the user must be authenticated to access this route. */
     requiresAuth?: boolean
-    /** If set, the user's role must be in this list to access this route. */
     allowedRoles?: UserRole[]
+    /** Заголовок страницы — показывается во вкладке браузера */
+    title?: string
   }
 }
 
-// ── Ленивая загрузка представлений (code-splitting по умолчанию) ──────────────
+// ── Ленивая загрузка представлений ────────────────────────────────────────────
 const LoginView      = () => import('@/views/LoginView.vue')
 const DashboardView  = () => import('@/views/DashboardView.vue')
 const UploadView     = () => import('@/views/UploadView.vue')
 const ValidationView = () => import('@/views/ValidationView.vue')
 const MatrixView     = () => import('@/views/MatrixView.vue')
 
-// ── Route definitions ─────────────────────────────────────────────────────────
+// ── Маршруты ──────────────────────────────────────────────────────────────────
 const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'Login',
     component: LoginView,
-    meta: { requiresAuth: false },
+    meta: { requiresAuth: false, title: 'Вход в систему' },
   },
   {
     path: '/',
     name: 'Dashboard',
     component: DashboardView,
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, title: 'Обзор закупок' },
   },
   {
     path: '/upload',
     name: 'Upload',
     component: UploadView,
-    meta: { requiresAuth: true, allowedRoles: ['Operator'] },
+    meta: { requiresAuth: true, allowedRoles: ['Buyer', 'Admin', 'Operator'], title: 'Загрузка прайс-листа' },
   },
   {
     path: '/validation',
     name: 'Validation',
     component: ValidationView,
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, title: 'Проверка сопоставления' },
   },
   {
     path: '/matrix',
     name: 'Matrix',
     component: MatrixView,
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, title: 'Матрица цен и сплит' },
   },
-  // Fallback – redirect unknown paths to dashboard
   {
     path: '/:pathMatch(.*)*',
     redirect: '/',
   },
 ]
 
-// ── Router instance ───────────────────────────────────────────────────────────
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 })
 
-// ── Navigation guard ──────────────────────────────────────────────────────────
+// ── Навигационный гард ────────────────────────────────────────────────────────
 router.beforeEach((to, _from) => {
-  // Pinia must be used inside functions (not at module scope) to avoid
-  // "getActivePinia was called with no active Pinia" errors.
   const auth = useAuthStore()
 
-  const requiresAuth = to.meta.requiresAuth !== false // default: protected
+  const requiresAuth = to.meta.requiresAuth !== false
   const allowedRoles = to.meta.allowedRoles
 
-  // 1. Not authenticated → redirect to login
   if (requiresAuth && !auth.isAuthenticated) {
     return { name: 'Login', query: { redirect: to.fullPath } }
   }
 
-  // 2. Already logged in → don't show login page again
   if (to.name === 'Login' && auth.isAuthenticated) {
     return { name: 'Dashboard' }
   }
 
-  // 3. Role-based access control
   if (allowedRoles && allowedRoles.length > 0 && !auth.hasRole(allowedRoles)) {
-    // Redirect to dashboard with an "unauthorized" flag for the UI to handle
     return { name: 'Dashboard', query: { unauthorized: '1' } }
   }
+})
+
+// ── Заголовок вкладки браузера ────────────────────────────────────────────────
+// После каждого перехода меняем document.title, чтобы пользователь видел,
+// на какой странице он находится (например: «Матрица цен и сплит · TradeSync»).
+router.afterEach((to) => {
+  document.title = to.meta.title ? `${to.meta.title} · TradeSync` : 'TradeSync'
 })
 
 export default router
