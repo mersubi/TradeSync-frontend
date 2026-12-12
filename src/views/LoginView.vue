@@ -77,7 +77,7 @@ function toggleMode() {
 const features = [
   { icon: Sparkles,   title: 'ML-сопоставление',  text: 'Нейросеть сама находит эталонную шину для каждой строки прайса.' },
   { icon: Calculator, title: 'Оптимальный сплит', text: 'Алгоритм MILP распределяет заказ между поставщиками по минимальной цене.' },
-  { icon: FileOutput, title: 'Экспорт в 1С',      text: 'Готовая спецификация в CommerceML XML, Excel или JSON.' },
+  { icon: FileOutput, title: 'Экспорт спецификаций', text: 'Готовый план закупки в форматах Excel (CSV) и JSON.' },
 ]
 </script>
 
@@ -112,7 +112,7 @@ const features = [
               v-model="email"
               type="email"
               autocomplete="email"
-              placeholder="buyer@taires.com"
+              placeholder="manager@tradesync.com"
               title="Рабочая почта, указанная при регистрации"
               class="field"
               :class="{ '!ring-2 !ring-rose-400 bg-rose-50/40': touched.email && emailError }"
@@ -182,7 +182,7 @@ const features = [
             B2B закупки шин
           </span>
           <h2 class="mt-6 text-4xl font-semibold leading-tight tracking-tight text-white">
-            От прайс-листа<br />до заказа в 1С —<br /><span class="text-brand-400">за минуты.</span>
+            От прайс-листа<br />до оптимального заказа —<br /><span class="text-brand-400">за минуты.</span>
           </h2>
         </div>
 

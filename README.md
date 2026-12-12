@@ -16,7 +16,7 @@ TradeSync_project/
 │   ├── api/                    # Слой сетевого взаимодействия с FastAPI
 │   │   ├── auth.ts             # API-вызовы для авторизации и регистрации (/auth/*)
 │   │   ├── client.ts           # Инстанс Axios с интерцепторами JWT-токена и 401
-│   │   └── procurement.ts      # API закупочных сессий, ML-валидации, MILP и 1С (/api/v1/procurement/*)
+│   │   └── procurement.ts      # API закупочных сессий, ML-валидации и MILP (/api/v1/procurement/*)
 │   ├── components/             # Бизнес-компоненты и базовый UI-кит
 │   │   ├── ui/                 # Переиспользуемые базовые UI-компоненты
 │   │   │   ├── BaseButton.vue      # Единая кнопка со спиннером загрузки и вариантами
@@ -27,7 +27,7 @@ TradeSync_project/
 │   │   ├── MainLayout.vue      # Каркас приложения (графитовый сайдбар + светлая шапка)
 │   │   ├── MLProgressBar.vue   # Живой WebSocket-прогресс ML-обработки
 │   │   ├── MatchingTable.vue   # Таблица сопоставления («Светофор» + Active Learning)
-│   │   └── SplitOptimizer.vue  # Панель MILP-оптимизации сплита и выгрузки в 1С
+│   │   └── SplitOptimizer.vue  # Панель MILP-оптимизации сплита и выгрузки спецификаций
 │   ├── composables/            # Vue-композаблы (Composition API)
 │   │   └── useWebSocket.ts     # Реактивное подключение к WebSocket прогресса
 │   ├── router/                 # Настройки Vue Router и Guard-логика (доступы по ролям)
@@ -44,7 +44,7 @@ TradeSync_project/
 │   │   ├── DashboardView.vue   # Обзор закупок, метрики и быстрые шаги
 │   │   ├── UploadView.vue      # Шаг 1: Загрузка прайс-листа (.xlsx/.csv)
 │   │   ├── ValidationView.vue  # Шаг 2: ML-валидация и ручная корректировка
-│   │   └── MatrixView.vue      # Шаг 3–4: Сводная матрица цен, сплит и экспорт в 1С
+│   │   └── MatrixView.vue      # Шаг 3–4: Сводная матрица цен, сплит и экспорт заказа
 │   ├── App.vue                 # Корневой компонент Vue
 │   ├── main.ts                 # Точка входа (инициализация Vue, Pinia, Router)
 │   └── style.css               # Точка входа Tailwind CSS v4 и дизайн-токены (@theme)
@@ -81,7 +81,7 @@ TradeSync_project/
 1. **Загрузка прайса (`/upload`)** → передача файла `.xlsx/.csv` через `POST /api/v1/procurement/upload` и отслеживание фонового прогресса через WebSocket `/api/v1/ws/procurement/{session_id}`.
 2. **ML-валидация (`/validation`)** → фильтрация по светофорной индикации, ручная перепривязка позиций (`PATCH /api/v1/procurement/items/{item_id}`, Active Learning) и утверждение сессии (`POST /approve`).
 3. **Матрица и сплит (`/matrix`)** → сопоставительная таблица цен поставщиков с выделением лучших предложений и запуск алгоритма оптимизации MILP (`POST /optimize`).
-4. **Экспорт в 1С (`/matrix`)** → формирование и выгрузка спецификации заказа в формате **1С CommerceML 2.08 XML** (`GET /export/1c?format=xml`), Excel или JSON.
+4. **Экспорт заказа (`/matrix`)** → формирование и выгрузка спецификации заказа в форматах Excel (CSV) или JSON.
 
 ---
 

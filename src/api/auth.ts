@@ -24,7 +24,7 @@ export interface TokenResponse {
 export interface UserResponse {
   id: number
   email: string
-  role: UserRole
+  role: UserRole | string
 }
 
 // ---------------------------------------------------------------------------
@@ -45,6 +45,14 @@ export const authApi = {
    */
   async register(payload: RegisterPayload): Promise<UserResponse> {
     const { data } = await apiClient.post<UserResponse>('/auth/register', payload)
+    return data
+  },
+
+  /**
+   * Получение профиля текущего пользователя -> GET /auth/me
+   */
+  async me(): Promise<UserResponse> {
+    const { data } = await apiClient.get<UserResponse>('/auth/me')
     return data
   },
 }

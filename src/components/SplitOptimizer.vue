@@ -7,9 +7,9 @@
 -->
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { TrendingDown, Wallet, PieChart, Play, FileSpreadsheet, FileJson, FileCode2, AlertCircle, Calculator } from '@lucide/vue'
+import { TrendingDown, Wallet, PieChart, Play, FileSpreadsheet, FileJson, /* [1C/ERP DISABLED] FileCode2, */ AlertCircle, Calculator } from '@lucide/vue'
 import { ExportService } from '@/services/ExportService'
-import { procurementApi, extractApiError } from '@/api/procurement'
+import { procurementApi /* [1C/ERP DISABLED] , extractApiError */ } from '@/api/procurement'
 import type { DemandItemCreate } from '@/api/procurement'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -189,29 +189,36 @@ function handleExportExcel() {
   ExportService.exportToExcel(items.value, `optimization_session_${props.sessionId}`)
 }
 
-// JSON: с сервера (формат 1С CommerceML JSON)
-async function handleExportJson() {
-  if (!props.sessionId) return
-  optimizeError.value = null
-  try {
-    const blob = await procurementApi.export1C(props.sessionId, 'json')
-    ExportService.downloadBlob(blob, `session_${props.sessionId}_1c.json`)
-  } catch (err: any) {
-    optimizeError.value = await extractApiError(err, 'Ошибка при выгрузке JSON из 1С-модуля')
-  }
+// JSON: локальный экспорт сформированной спецификации
+function handleExportJson() {
+  if (!props.sessionId || items.value.length === 0) return
+  ExportService.exportToJson(items.value, `optimization_session_${props.sessionId}`)
 }
 
-// CommerceML 2.08 XML — стандартный формат обмена с 1С
-async function handleExport1CXml() {
-  if (!props.sessionId) return
-  optimizeError.value = null
-  try {
-    const blob = await procurementApi.export1C(props.sessionId, 'xml')
-    ExportService.downloadBlob(blob, `session_${props.sessionId}_commerceml.xml`)
-  } catch (err: any) {
-    optimizeError.value = await extractApiError(err, 'Ошибка при выгрузке CommerceML XML')
-  }
-}
+// [1C/ERP DISABLED]
+// // JSON: с сервера (формат 1С CommerceML JSON)
+// async function handleExportJson() {
+//   if (!props.sessionId) return
+//   optimizeError.value = null
+//   try {
+//     const blob = await procurementApi.export1C(props.sessionId, 'json')
+//     ExportService.downloadBlob(blob, `session_${props.sessionId}_1c.json`)
+//   } catch (err: any) {
+//     optimizeError.value = await extractApiError(err, 'Ошибка при выгрузке JSON из 1С-модуля')
+//   }
+// }
+//
+// // CommerceML 2.08 XML — стандартный формат обмена с 1С
+// async function handleExport1CXml() {
+//   if (!props.sessionId) return
+//   optimizeError.value = null
+//   try {
+//     const blob = await procurementApi.export1C(props.sessionId, 'xml')
+//     ExportService.downloadBlob(blob, `session_${props.sessionId}_commerceml.xml`)
+//   } catch (err: any) {
+//     optimizeError.value = await extractApiError(err, 'Ошибка при выгрузке CommerceML XML')
+//   }
+// }
 </script>
 
 <template>
@@ -309,7 +316,7 @@ async function handleExport1CXml() {
         <template #actions>
           <BaseButton variant="secondary" size="sm" :icon="FileSpreadsheet" @click="handleExportExcel">Excel</BaseButton>
           <BaseButton variant="secondary" size="sm" :icon="FileJson" @click="handleExportJson">JSON</BaseButton>
-          <BaseButton size="sm" :icon="FileCode2" @click="handleExport1CXml">Выгрузить в 1С</BaseButton>
+          <!-- [1C/ERP DISABLED] <BaseButton size="sm" :icon="FileCode2" @click="handleExport1CXml">Выгрузить в 1С</BaseButton> -->
         </template>
 
         <div class="overflow-x-auto">

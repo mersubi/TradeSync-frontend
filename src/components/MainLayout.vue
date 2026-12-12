@@ -3,7 +3,7 @@
      тёмный сайдбар с навигацией по шагам процесса + светлая шапка + контент.
 -->
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter, RouterLink, RouterView } from 'vue-router'
 import { useAuthStore } from '@/store/authStore'
 import {
@@ -11,6 +11,9 @@ import {
   UploadCloud,
   ShieldCheck,
   Table2,
+  BookOpen,
+  Cpu,
+  Users,
   LogOut,
   ArrowLeftRight,
 } from '@lucide/vue'
@@ -19,14 +22,23 @@ import {
 const auth   = useAuthStore()
 const router = useRouter()
 
+onMounted(() => {
+  auth.fetchMe()
+})
+
 // ── Пункты меню ───────────────────────────────────────────────────────────────
-// step — номер шага бизнес-процесса (у дашборда номера нет, это обзорный экран)
+// step — номер шага бизнес-процесса (у дашборда и каталога номера нет)
 const navItems = [
   { label: 'Обзор',            to: '/',           icon: LayoutDashboard, step: null },
   { label: 'Загрузка прайса',  to: '/upload',     icon: UploadCloud,     step: 1 },
   { label: 'ML-валидация',     to: '/validation', icon: ShieldCheck,     step: 2 },
   { label: 'Матрица и сплит',  to: '/matrix',     icon: Table2,          step: 3 },
+  { label: 'Номенклатура',     to: '/catalog',    icon: BookOpen,        step: null },
 ]
+
+const visibleNavItems = computed(() =>
+  auth.userRole === 'user' ? navItems.filter((item) => item.to === '/') : navItems,
+)
 
 // ── Инициалы для аватара: «Иван Петров» → «ИП» ────────────────────────────────
 const initials = computed(() => {
@@ -41,12 +53,12 @@ const initials = computed(() => {
 
 // ── Русское название роли для шапки ───────────────────────────────────────────
 const roleLabels: Record<string, string> = {
-  Admin: 'Администратор',
-  Buyer: 'Закупщик',
-  Operator: 'Оператор',
-  Manager: 'Менеджер',
+  full_admin: 'Главный администратор',
+  admin: 'Администратор',
+  manager: 'Менеджер',
+  user: 'Ожидает подтверждения',
 }
-const roleLabel = computed(() => roleLabels[auth.user?.role ?? ''] ?? auth.user?.role)
+const roleLabel = computed(() => roleLabels[auth.userRole ?? ''] ?? auth.user?.role)
 
 // ── Выход из системы ──────────────────────────────────────────────────────────
 async function handleLogout() {
@@ -77,7 +89,7 @@ async function handleLogout() {
           Рабочий процесс
         </p>
         <RouterLink
-          v-for="item in navItems"
+          v-for="item in visibleNavItems"
           :key="item.to"
           :to="item.to"
           class="group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium
@@ -96,15 +108,48 @@ async function handleLogout() {
             {{ item.step }}
           </span>
         </RouterLink>
+
+        <template v-if="auth.hasRole(['admin'])">
+          <p class="px-3 pt-5 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-600">
+            Управление
+          </p>
+          <RouterLink
+            to="/ml"
+            class="group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium
+                   hover:bg-white/5 hover:text-white transition-colors"
+            exact-active-class="!bg-brand-400 !text-zinc-950"
+          >
+            <Cpu class="w-4.5 h-4.5 shrink-0" :stroke-width="1.9" />
+            <span class="flex-1">Обучение ML</span>
+          </RouterLink>
+          <RouterLink
+            v-if="auth.hasRole(['full_admin'])"
+            to="/users"
+            class="group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium
+                   hover:bg-white/5 hover:text-white transition-colors"
+            exact-active-class="!bg-brand-400 !text-zinc-950"
+          >
+            <Users class="w-4.5 h-4.5 shrink-0" :stroke-width="1.9" />
+            <span class="flex-1">Пользователи и роли</span>
+          </RouterLink>
+        </template>
       </nav>
 
       <!-- Подсказка о процессе внизу сайдбара -->
       <div class="m-3 p-4 rounded-2xl bg-white/5 ring-1 ring-white/5">
-        <p class="text-xs font-semibold text-white">Как это работает</p>
-        <p class="mt-1 text-xs leading-relaxed text-zinc-500">
-          Загрузите прайс → проверьте сопоставления ML → рассчитайте оптимальный сплит
-          и выгрузите заказ в 1С.
-        </p>
+        <template v-if="auth.userRole === 'user'">
+          <p class="text-xs font-semibold text-white">Ожидание доступа</p>
+          <p class="mt-1 text-xs leading-relaxed text-zinc-500">
+            После подтверждения аккаунта главным администратором здесь появятся рабочие разделы закупок.
+          </p>
+        </template>
+        <template v-else>
+          <p class="text-xs font-semibold text-white">Как это работает</p>
+          <p class="mt-1 text-xs leading-relaxed text-zinc-500">
+            Загрузите прайс → проверьте сопоставления ML → рассчитайте оптимальный сплит
+            и выгрузите готовую спецификацию в Excel или JSON.
+          </p>
+        </template>
       </div>
     </aside>
 

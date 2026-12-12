@@ -20,6 +20,9 @@ const DashboardView  = () => import('@/views/DashboardView.vue')
 const UploadView     = () => import('@/views/UploadView.vue')
 const ValidationView = () => import('@/views/ValidationView.vue')
 const MatrixView     = () => import('@/views/MatrixView.vue')
+const CatalogView    = () => import('@/views/CatalogView.vue')
+const MLTrainerView  = () => import('@/views/MLTrainerView.vue')
+const UsersView      = () => import('@/views/UsersView.vue')
 
 // ── Маршруты ──────────────────────────────────────────────────────────────────
 const routes: RouteRecordRaw[] = [
@@ -39,19 +42,37 @@ const routes: RouteRecordRaw[] = [
     path: '/upload',
     name: 'Upload',
     component: UploadView,
-    meta: { requiresAuth: true, allowedRoles: ['Buyer', 'Admin', 'Operator'], title: 'Загрузка прайс-листа' },
+    meta: { requiresAuth: true, allowedRoles: ['manager', 'admin', 'full_admin'], title: 'Загрузка прайс-листа' },
   },
   {
     path: '/validation',
     name: 'Validation',
     component: ValidationView,
-    meta: { requiresAuth: true, title: 'Проверка сопоставления' },
+    meta: { requiresAuth: true, allowedRoles: ['manager', 'admin', 'full_admin'], title: 'Проверка сопоставления' },
   },
   {
     path: '/matrix',
     name: 'Matrix',
     component: MatrixView,
-    meta: { requiresAuth: true, title: 'Матрица цен и сплит' },
+    meta: { requiresAuth: true, allowedRoles: ['manager', 'admin', 'full_admin'], title: 'Матрица цен и сплит' },
+  },
+  {
+    path: '/catalog',
+    name: 'Catalog',
+    component: CatalogView,
+    meta: { requiresAuth: true, allowedRoles: ['manager', 'admin', 'full_admin'], title: 'Номенклатура предприятия' },
+  },
+  {
+    path: '/ml',
+    name: 'MLTrainer',
+    component: MLTrainerView,
+    meta: { requiresAuth: true, allowedRoles: ['admin', 'full_admin'], title: 'Обучение ML' },
+  },
+  {
+    path: '/users',
+    name: 'Users',
+    component: UsersView,
+    meta: { requiresAuth: true, allowedRoles: ['full_admin'], title: 'Пользователи и роли' },
   },
   {
     path: '/:pathMatch(.*)*',

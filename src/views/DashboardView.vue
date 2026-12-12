@@ -3,7 +3,7 @@
      и список последних закупочных сессий.
 -->
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/authStore'
 import { procurementApi } from '@/api/procurement'
@@ -22,19 +22,26 @@ import {
   Building2,
   CheckCircle2,
   Inbox,
+  RefreshCw,
 } from '@lucide/vue'
 
 const auth   = useAuthStore()
 const router = useRouter()
 
 // ── Состояние ─────────────────────────────────────────────────────────────────
-const sessions  = ref<ProcurementSessionResponse[]>([])
-const suppliers = ref<SupplierResponse[]>([])
-const isLoading = ref(true)
+const sessions           = ref<ProcurementSessionResponse[]>([])
+const suppliers          = ref<SupplierResponse[]>([])
+const isLoading          = ref(false)
+const isCheckingAccess   = ref(false)
+const accessCheckMessage = ref<string | null>(null)
+
+const isPendingUser = computed(() => auth.userRole === 'user')
 
 // ── Загрузка данных при открытии страницы ─────────────────────────────────────
 // Promise.all отправляет оба запроса параллельно, а не по очереди
-onMounted(async () => {
+async function loadDashboardData() {
+  if (isPendingUser.value) return
+  isLoading.value = true
   try {
     const [sessList, supList] = await Promise.all([
       procurementApi.listSessions(0, 50),
@@ -47,7 +54,33 @@ onMounted(async () => {
   } finally {
     isLoading.value = false
   }
+}
+
+onMounted(() => {
+  if (!isPendingUser.value) {
+    loadDashboardData()
+  }
 })
+
+watch(isPendingUser, (pending) => {
+  if (!pending) {
+    accessCheckMessage.value = null
+    loadDashboardData()
+  }
+})
+
+async function checkAccessStatus() {
+  isCheckingAccess.value = true
+  accessCheckMessage.value = null
+  try {
+    await auth.fetchMe()
+    if (isPendingUser.value) {
+      accessCheckMessage.value = 'Роль пока не назначена. Попробуйте проверить позже.'
+    }
+  } finally {
+    isCheckingAccess.value = false
+  }
+}
 
 // ── Приветствие по времени суток ──────────────────────────────────────────────
 const greeting = computed(() => {
@@ -83,7 +116,7 @@ const recentSessions = computed(() =>
 const steps = [
   { n: 1, title: 'Загрузите прайс',  text: 'Excel или CSV от поставщика — система сама распознает позиции.',          to: '/upload',     icon: UploadCloud },
   { n: 2, title: 'Проверьте ML',     text: 'Подтвердите сопоставления: зелёные — уверенные, красные — требуют внимания.', to: '/validation', icon: ShieldCheck },
-  { n: 3, title: 'Рассчитайте сплит', text: 'Сравните цены и получите оптимальное распределение заказа + экспорт в 1С.', to: '/matrix',     icon: Table2 },
+  { n: 3, title: 'Рассчитайте сплит', text: 'Сравните цены и получите оптимальное распределение заказа + выгрузку в Excel и JSON.', to: '/matrix',     icon: Table2 },
 ]
 
 // ── Открыть сессию ────────────────────────────────────────────────────────────
@@ -95,7 +128,55 @@ function openSession(s: ProcurementSessionResponse) {
 </script>
 
 <template>
-  <div class="space-y-8">
+  <!-- ═════════════ ЭКРАН ОЖИДАНИЯ ДЛЯ РОЛИ 'user' ═════════════ -->
+  <div v-if="isPendingUser" class="space-y-8">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <p class="text-sm font-medium text-brand-700">{{ greeting }}, {{ firstName }}</p>
+        <h1 class="mt-1 text-3xl font-semibold tracking-tight text-zinc-900">Личный кабинет</h1>
+      </div>
+      <span class="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+        <Clock class="w-3.5 h-3.5" />
+        Ожидает подтверждения
+      </span>
+    </div>
+
+    <BaseCard>
+      <div class="flex flex-col items-center text-center py-8 px-4 max-w-xl mx-auto">
+        <div class="flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-50 ring-1 ring-amber-200 mb-6">
+          <Clock class="w-8 h-8 text-amber-600" :stroke-width="1.75" />
+        </div>
+
+        <h2 class="text-xl font-semibold tracking-tight text-zinc-900">
+          Дождитесь подтверждения администратором
+        </h2>
+
+        <p class="mt-3 text-sm leading-relaxed text-zinc-600">
+          Вы успешно зарегистрировались под почтой
+          <span class="font-mono font-medium text-zinc-900">{{ auth.user?.email }}</span>.
+          Дождитесь, пока главный администратор добавит вас в базу сотрудников и назначит рабочую роль —
+          после этого откроется доступ к закупкам, номенклатуре и аналитике.
+        </p>
+
+        <div class="mt-6">
+          <BaseButton :icon="RefreshCw" :loading="isCheckingAccess" @click="checkAccessStatus">
+            Проверить статус доступа
+          </BaseButton>
+        </div>
+
+        <p
+          v-if="accessCheckMessage"
+          role="status"
+          class="mt-4 px-3.5 py-2 rounded-xl bg-zinc-100 text-xs font-medium text-zinc-600"
+        >
+          {{ accessCheckMessage }}
+        </p>
+      </div>
+    </BaseCard>
+  </div>
+
+  <!-- ═════════════ ОБЗОР ЗАКУПОК ДЛЯ ПОДТВЕРЖДЁННЫХ РОЛЕЙ ═════════════ -->
+  <div v-else class="space-y-8">
     <!-- ── Заголовок ───────────────────────────────────────────────────────── -->
     <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>

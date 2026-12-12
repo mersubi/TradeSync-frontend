@@ -168,12 +168,13 @@ export interface OptimizationResponse {
   unfulfilled: UnfulfilledItemSchema[]
 }
 
-export interface WebhookExportResponse {
-  session_id: number
-  task_id: string
-  target_url: string
-  status: string
-}
+// [1C/ERP DISABLED]
+// export interface WebhookExportResponse {
+//   session_id: number
+//   task_id: string
+//   target_url: string
+//   status: string
+// }
 
 // ---------------------------------------------------------------------------
 // Сервис закупочных сессий (Procurement API)
@@ -353,25 +354,26 @@ export const procurementApi = {
     return data
   },
 
-  /**
-   * Экспорт спецификации в 1С CommerceML 2.08 (XML или JSON) -> GET /api/v1/procurement/{session_id}/export/1c
-   */
-  async export1C(sessionId: number, format: 'xml' | 'json' = 'xml'): Promise<Blob> {
-    const { data } = await apiClient.get(`/api/v1/procurement/${sessionId}/export/1c`, {
-      params: { format },
-      responseType: 'blob',
-    })
-    return data
-  },
-
-  /**
-   * Отправка спецификации в ERP по Webhook -> POST /api/v1/procurement/{session_id}/export/webhook
-   */
-  async exportWebhook(sessionId: number, webhookUrl?: string): Promise<WebhookExportResponse> {
-    const { data } = await apiClient.post<WebhookExportResponse>(
-      `/api/v1/procurement/${sessionId}/export/webhook`,
-      webhookUrl ? { webhook_url: webhookUrl } : {},
-    )
-    return data
-  },
+  // [1C/ERP DISABLED]
+  // /**
+  //  * Экспорт спецификации в 1С CommerceML 2.08 (XML или JSON) -> GET /api/v1/procurement/{session_id}/export/1c
+  //  */
+  // async export1C(sessionId: number, format: 'xml' | 'json' = 'xml'): Promise<Blob> {
+  //   const { data } = await apiClient.get(`/api/v1/procurement/${sessionId}/export/1c`, {
+  //     params: { format },
+  //     responseType: 'blob',
+  //   })
+  //   return data
+  // },
+  //
+  // /**
+  //  * Отправка спецификации в ERP по Webhook -> POST /api/v1/procurement/{session_id}/export/webhook
+  //  */
+  // async exportWebhook(sessionId: number, webhookUrl?: string): Promise<WebhookExportResponse> {
+  //   const { data } = await apiClient.post<WebhookExportResponse>(
+  //     `/api/v1/procurement/${sessionId}/export/webhook`,
+  //     webhookUrl ? { webhook_url: webhookUrl } : {},
+  //   )
+  //   return data
+  // },
 }

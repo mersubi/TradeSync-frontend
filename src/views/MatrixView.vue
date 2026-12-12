@@ -1,7 +1,7 @@
 <!-- src/views/MatrixView.vue
      Шаг 3–4 процесса: сводная матрица цен поставщиков и расчёт сплита.
      Строки — эталонные шины, колонки — поставщики. Лучшая цена в строке
-     подсвечивается. Ниже — SplitOptimizer (MILP) и экспорт в 1С.
+     подсвечивается. Ниже — SplitOptimizer (MILP) и экспорт спецификации.
 -->
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'

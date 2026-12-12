@@ -11,6 +11,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { CheckCircle2, Send, ShieldCheck, Download, RefreshCw, PackageOpen, AlertCircle } from '@lucide/vue'
 import { procurementApi, extractApiError } from '@/api/procurement'
 import type { RawOfferItemSchema, CandidateTire, MatchedNomenclatureRow } from '@/api/procurement'
+import { catalogApi, type TireCatalogItem } from '@/api/catalog'
 import { ExportService } from '@/services/ExportService'
 import { getConfidenceLevel, type ConfidenceLevel } from '@/utils/confidence'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -48,6 +49,7 @@ export interface MatchingRow {
 
 // ── Состояние ─────────────────────────────────────────────────────────────────
 const rows         = ref<MatchingRow[]>([])
+const catalogTires = ref<TireCatalogItem[]>([])
 const isLoading    = ref(false)
 const isSubmitting = ref(false)
 const isApproving  = ref(false)
@@ -78,6 +80,39 @@ const filters = computed(() => [
   { key: 'low' as const,    label: 'Исправить',  count: counts.value.low,    dot: 'bg-rose-500' },
 ])
 
+function formatCatalogLabel(tire: TireCatalogItem): string {
+  if (tire.sku) {
+    return tire.width_mm && tire.profile_ratio && tire.diameter_inch
+      ? `${tire.sku} · ${tire.width_mm}/${tire.profile_ratio} R${tire.diameter_inch}`
+      : tire.sku
+  }
+  return tire.search_text || `Шина #${tire.id}`
+}
+
+function appendCatalogCandidates(
+  baseCandidates: Array<{ tireId: number | null; label: string }>,
+): Array<{ tireId: number | null; label: string }> {
+  const merged = [...baseCandidates]
+  const seenTireIds = new Set<number>()
+  const seenLabels = new Set<string>()
+
+  for (const c of merged) {
+    if (c.tireId !== null) seenTireIds.add(c.tireId)
+    seenLabels.add(c.label)
+  }
+
+  for (const tire of catalogTires.value) {
+    if (seenTireIds.has(tire.id)) continue
+    let label = formatCatalogLabel(tire)
+    if (seenLabels.has(label)) label = `${label} (#${tire.id})`
+    seenTireIds.add(tire.id)
+    seenLabels.add(label)
+    merged.push({ tireId: tire.id, label })
+  }
+
+  return merged
+}
+
 // ── Преобразование данных сервера в строки таблицы ────────────────────────────
 function mapBackendItemsToRows(
   items: RawOfferItemSchema[],
@@ -94,12 +129,15 @@ function mapBackendItemsToRows(
   const sortedItems = [...items].sort((a, b) => a.id - b.id)
 
   return sortedItems.map((item, index) => {
-    // Собираем список кандидатов без дубликатов
+    // Собираем список кандидатов без дубликатов (сначала ML top-K)
     const cands: Array<{ tireId: number | null; label: string }> = []
     for (const c of (item.candidates ?? []) as CandidateTire[]) {
       const tid = c.tire_id ?? c.id ?? null
       const label = c.sku || c.search_text || (tid ? `Шина #${tid}` : 'Кандидат')
-      if (!cands.some((e) => e.label === label)) cands.push({ tireId: tid, label })
+      const dupById = tid !== null && cands.some((e) => e.tireId === tid)
+      if (!dupById && !cands.some((e) => e.label === label)) {
+        cands.push({ tireId: tid, label })
+      }
     }
 
     const matchedRowByIndex = matchedRows[index]
@@ -130,7 +168,7 @@ function mapBackendItemsToRows(
       initialTireId: matchedId,
       systemMatchCandidate: matchedLabel,
       initialCandidateName: matchedLabel,
-      candidates: cands,
+      candidates: appendCatalogCandidates(cands),
       confidence,
       matchStatus: item.match_status,
     }
@@ -161,7 +199,22 @@ async function loadSessionMatches() {
   }
 }
 
+async function loadCatalogTires() {
+  try {
+    catalogTires.value = await catalogApi.listTires({ limit: 500 })
+    if (rows.value.length > 0) {
+      rows.value = rows.value.map((r) => ({
+        ...r,
+        candidates: appendCatalogCandidates(r.candidates),
+      }))
+    }
+  } catch {
+    catalogTires.value = []
+  }
+}
+
 onMounted(() => {
+  loadCatalogTires()
   if (props.sessionId) loadSessionMatches()
 })
 
@@ -390,7 +443,7 @@ const matchStatusLabels: Record<string, string> = {
                 :value="item.systemMatchCandidate"
                 @change="onCandidateSelect(item, ($event.target as HTMLSelectElement).value)"
               >
-                <option v-for="c in item.candidates" :key="c.label" :value="c.label">{{ c.label }}</option>
+                <option v-for="c in item.candidates" :key="`${c.tireId ?? 'none'}-${c.label}`" :value="c.label">{{ c.label }}</option>
               </select>
             </td>
 
